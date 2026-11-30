@@ -25,6 +25,7 @@ import (
 	"github.com/rahmadafandi/valetkey/internal/integrations/loki"
 	"github.com/rahmadafandi/valetkey/internal/integrations/metrics"
 	"github.com/rahmadafandi/valetkey/internal/integrations/notion"
+	"github.com/rahmadafandi/valetkey/internal/integrations/obsidian"
 	"github.com/rahmadafandi/valetkey/internal/netguard"
 	"github.com/rahmadafandi/valetkey/internal/proxy"
 	"github.com/rahmadafandi/valetkey/internal/store"
@@ -131,9 +132,16 @@ func buildHandler(cfg config.Config, st *store.Store, idp oauth2.Endpoint, log *
 		return nil, nil, err
 	}
 	cr := creds.Store{DB: st, Vault: v, Log: log}
-	ints, err := integrations(cfg)
+	guard := &netguard.Guard{AllowHosts: cfg.UpstreamAllowHosts}
+	ints, err := integrations(cfg, guard)
 	if err != nil {
 		return nil, nil, err
+	}
+	var obs web.ObsidianConnector
+	for _, in := range ints {
+		if o, ok := in.(*obsidian.Obsidian); ok {
+			obs = o
+		}
 	}
 	catalog, err := web.LoadCatalog(cfg.CatalogFile)
 	if err != nil {
@@ -151,13 +159,12 @@ func buildHandler(cfg config.Config, st *store.Store, idp oauth2.Endpoint, log *
 		AccessTTL: cfg.AccessTTL, RefreshTTL: cfg.RefreshTTL, SessionTTL: cfg.SessionTTL, Log: log,
 		Integrations: ints,
 	}
-	guard := &netguard.Guard{AllowHosts: cfg.UpstreamAllowHosts}
 	px := &proxy.Proxy{Store: st, Creds: cr, Guard: guard, PublicURL: cfg.PublicURL, Log: log}
 	mux := http.NewServeMux()
 	as.Routes(mux)
 	mux.Handle("/mcp", tools.HTTPHandler(ints, px.Integrations, cr.Load, cfg.PublicURL, log, st, as.Verify, as.ResourceMetadataURL()))
 	(&web.Web{Auth: as, Creds: cr, Integrations: ints, UserTools: px.Integrations, Catalog: catalog, AdminEmails: cfg.AdminEmails, PublicURL: cfg.PublicURL, Log: log,
-		Proxy: px, Guard: guard}).Routes(mux)
+		Proxy: px, Guard: guard, Obsidian: obs}).Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
@@ -171,8 +178,9 @@ func buildHandler(cfg config.Config, st *store.Store, idp oauth2.Endpoint, log *
 	return mux, px, nil
 }
 
-// integrations builds the upstream integrations whose <SYSTEM>_URL is set.
-func integrations(cfg config.Config) ([]tools.Integration, error) {
+// integrations builds the upstream integrations whose <SYSTEM>_URL is set,
+// and Obsidian when OBSIDIAN_DIR is.
+func integrations(cfg config.Config, guard *netguard.Guard) ([]tools.Integration, error) {
 	var ints []tools.Integration
 	if u, ok := cfg.Upstreams["jenkins"]; ok {
 		j, err := jenkins.New(u.URL, u.Insecure)
@@ -198,6 +206,12 @@ func integrations(cfg config.Config) ([]tools.Integration, error) {
 	}
 	if u, ok := cfg.Upstreams["notion"]; ok {
 		ints = append(ints, notion.New(u.URL, u.Insecure))
+	}
+	if cfg.ObsidianDir != "" {
+		if err := os.MkdirAll(cfg.ObsidianDir, 0o700); err != nil {
+			return nil, fmt.Errorf("OBSIDIAN_DIR: %w", err)
+		}
+		ints = append(ints, obsidian.New(cfg.ObsidianDir, cfg.ObsidianMaxBytes, guard))
 	}
 	return ints, nil
 }

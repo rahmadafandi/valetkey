@@ -10,21 +10,22 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/rahmadafandi/valetkey/internal/config"
+	"github.com/rahmadafandi/valetkey/internal/netguard"
 	"github.com/rahmadafandi/valetkey/internal/tools"
 )
 
 func nativeIntegrations(t *testing.T) []tools.Integration {
 	t.Helper()
-	cfg := config.Config{Upstreams: map[string]config.Upstream{}}
+	cfg := config.Config{Upstreams: map[string]config.Upstream{}, ObsidianDir: t.TempDir(), ObsidianMaxBytes: 1 << 20}
 	for _, s := range config.Systems {
 		cfg.Upstreams[s] = config.Upstream{URL: "https://" + s + ".example.com"}
 	}
-	ints, err := integrations(cfg)
+	ints, err := integrations(cfg, &netguard.Guard{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ints) != len(config.Systems) {
-		t.Fatalf("built %d integrations for %d systems", len(ints), len(config.Systems))
+	if len(ints) != len(config.Systems)+1 {
+		t.Fatalf("built %d integrations for %d systems and Obsidian", len(ints), len(config.Systems))
 	}
 	return ints
 }
@@ -77,5 +78,29 @@ func TestEveryNativeToolIsServed(t *testing.T) {
 				t.Errorf("%s is not listed by the MCP server", tl.Name)
 			}
 		}
+	}
+}
+
+func TestObsidianOnlyWithDir(t *testing.T) {
+	names := func(cfg config.Config) []string {
+		ints, err := integrations(cfg, &netguard.Guard{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, in := range ints {
+			for _, tl := range in.Tools() {
+				if strings.HasPrefix(tl.Name, "obsidian_") {
+					out = append(out, tl.Name)
+				}
+			}
+		}
+		return out
+	}
+	if got := names(config.Config{}); len(got) != 0 {
+		t.Fatalf("without OBSIDIAN_DIR: %v", got)
+	}
+	if got := names(config.Config{ObsidianDir: t.TempDir(), ObsidianMaxBytes: 1 << 20}); len(got) != 7 || !slices.Contains(got, "obsidian_replace") {
+		t.Fatalf("with OBSIDIAN_DIR: %v", got)
 	}
 }

@@ -40,6 +40,8 @@ type Config struct {
 	Upstreams            map[string]Upstream // only systems whose URL is set
 	CatalogFile          string
 	UpstreamAllowHosts   []string // lowercase; user MCP servers on these hosts skip the public-address check
+	ObsidianDir          string   // holds the Obsidian vault clones; empty turns Obsidian off
+	ObsidianMaxBytes     int64    // the most one vault clone may take
 }
 
 func Load(getenv func(string) string) (Config, error) {
@@ -118,6 +120,12 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, errors.New("AUDIT_RETENTION_DAYS must be a whole number of days, 0 to keep forever")
 	}
 	c.AuditRetention = time.Duration(days) * 24 * time.Hour
+	c.ObsidianDir = strings.TrimSpace(getenv("OBSIDIAN_DIR"))
+	mb, err := strconv.Atoi(or("OBSIDIAN_MAX_MB", "200"))
+	if err != nil || mb <= 0 {
+		return Config{}, errors.New("OBSIDIAN_MAX_MB must be a positive whole number of megabytes")
+	}
+	c.ObsidianMaxBytes = int64(mb) << 20
 	for _, s := range Systems {
 		p := strings.ToUpper(s)
 		if u := strings.TrimRight(strings.TrimSpace(getenv(p+"_URL")), "/"); u != "" {

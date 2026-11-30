@@ -203,3 +203,21 @@ func TestUpstreamAllowHosts(t *testing.T) {
 		t.Fatalf("set: %v, %v", c.UpstreamAllowHosts, err)
 	}
 }
+
+func TestLoadObsidian(t *testing.T) {
+	c, err := Load(env(valid()))
+	if err != nil || c.ObsidianDir != "" || c.ObsidianMaxBytes != 200<<20 {
+		t.Fatalf("default: dir %q max %d err %v", c.ObsidianDir, c.ObsidianMaxBytes, err)
+	}
+	m := valid()
+	m["OBSIDIAN_DIR"], m["OBSIDIAN_MAX_MB"] = "/data/obsidian", "50"
+	if c, err = Load(env(m)); err != nil || c.ObsidianDir != "/data/obsidian" || c.ObsidianMaxBytes != 50<<20 {
+		t.Fatalf("set: dir %q max %d err %v", c.ObsidianDir, c.ObsidianMaxBytes, err)
+	}
+	for _, bad := range []string{"0", "-5", "abc"} {
+		m["OBSIDIAN_MAX_MB"] = bad
+		if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "OBSIDIAN_MAX_MB") {
+			t.Errorf("OBSIDIAN_MAX_MB=%q: %v", bad, err)
+		}
+	}
+}
