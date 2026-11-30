@@ -37,7 +37,8 @@ type Obsidian struct {
 type person struct {
 	lock     chan struct{} // holds one token while a call uses the clone
 	last     time.Time
-	writable *bool // learned from the last push in this process
+	writable *bool     // learned from the last push in this process
+	forgot   time.Time // when the person disconnected; older credentials no longer work
 }
 
 func New(dir string, maxBytes int64, g *netguard.Guard) *Obsidian {
@@ -92,6 +93,11 @@ func (o *Obsidian) open(ctx context.Context, c tools.Creds) (r *repo, p *person,
 	case p.lock <- struct{}{}:
 	case <-ctx.Done():
 		return nil, nil, nil, errors.New("the vault is busy with another call that is still talking to the git host; try again shortly")
+	}
+	// Credentials loaded before a disconnect must not bring the clone back or push.
+	if connected, _ := time.Parse(time.RFC3339Nano, c["connected_at"]); !p.forgot.IsZero() && !connected.After(p.forgot) {
+		<-p.lock
+		return nil, nil, nil, tools.ErrNotConnected
 	}
 	r = &repo{dir: filepath.Join(o.dir, user), url: url, auth: auth, branch: c["branch"], max: o.max, last: &p.last}
 	return r, p, func() { <-p.lock }, nil
@@ -170,6 +176,7 @@ func (o *Obsidian) Finish(ctx context.Context, pending tools.Creds) (tools.Creds
 		c[k] = v
 	}
 	c["branch"] = branch
+	c["connected_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 	r, p, unlock, err := o.open(ctx, c)
 	if err != nil {
 		return nil, err
@@ -188,7 +195,7 @@ func (o *Obsidian) Forget(userID string) error {
 	p := o.person(userID)
 	p.lock <- struct{}{}
 	defer func() { <-p.lock }()
-	p.last, p.writable = time.Time{}, nil
+	p.last, p.writable, p.forgot = time.Time{}, nil, time.Now()
 	return os.RemoveAll(filepath.Join(o.dir, userID))
 }
 

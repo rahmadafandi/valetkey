@@ -59,9 +59,8 @@ func (r *repo) ensure(ctx context.Context) error {
 		os.RemoveAll(r.dir)
 		return fmt.Errorf("could not clone the vault: %w", err)
 	}
-	if size := dirSize(r.dir); size > r.max {
-		os.RemoveAll(r.dir)
-		return fmt.Errorf("the vault takes %d MB, more than the %d MB valetkey keeps", size>>20, r.max>>20)
+	if err := r.checkSize(); err != nil {
+		return err
 	}
 	*r.last = time.Now()
 	return nil
@@ -125,7 +124,20 @@ func (r *repo) reset(ctx context.Context) error {
 	if err := wt.Clean(&git.CleanOptions{Dir: true}); err != nil {
 		return err
 	}
+	if err := r.checkSize(); err != nil {
+		return err
+	}
 	*r.last = time.Now()
+	return nil
+}
+
+// checkSize drops a clone over the cap, whether it was too big at clone time or grew since.
+func (r *repo) checkSize() error {
+	if size := dirSize(r.dir); size > r.max {
+		os.RemoveAll(r.dir)
+		*r.last = time.Time{}
+		return fmt.Errorf("the vault takes %d MB, more than the %d MB valetkey keeps", size>>20, r.max>>20)
+	}
 	return nil
 }
 

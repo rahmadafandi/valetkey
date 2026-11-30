@@ -210,3 +210,20 @@ func TestFailedWriteForcesNextFetch(t *testing.T) {
 		t.Fatal("a failed write left the clone marked fresh, so reads would show the unpushed note")
 	}
 }
+
+// Minor: the size cap also holds when a vault grows after it was cloned.
+func TestSizeCapAfterFetch(t *testing.T) {
+	url, push := newRemote(t, nil)
+	r := testRepo(t, url)
+	r.max = 1 << 20
+	if err := r.refresh(context.Background(), 0); err != nil {
+		t.Fatal(err)
+	}
+	push("big.md", strings.Repeat("x", 2<<20))
+	if err := r.refresh(context.Background(), 0); err == nil || !strings.Contains(err.Error(), "MB") {
+		t.Fatalf("got %v, want a size error", err)
+	}
+	if _, err := os.Stat(r.dir); !os.IsNotExist(err) {
+		t.Fatal("an oversized clone was kept")
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rahmadafandi/valetkey/internal/tools"
 )
@@ -112,8 +113,30 @@ func (o *Obsidian) locked(fn func(*call, json.RawMessage) (string, error)) func(
 			c.scope, _ = s.([]string)
 			c.limited = true
 		}
-		return fn(c, raw)
+		out, err := fn(c, raw)
+		return out, hidePaths(err, r.dir)
 	}
+}
+
+// hidePaths keeps where vaults live on the server out of what agents see:
+// file system errors name the absolute path, which becomes vault-relative.
+func hidePaths(err error, dir string) error {
+	if err == nil || !strings.Contains(err.Error(), dir) {
+		return err
+	}
+	msg := strings.ReplaceAll(strings.ReplaceAll(err.Error(), dir+string(filepath.Separator), ""), dir, "the vault")
+	if tools.IsRefusal(err) {
+		return tools.Refuse("%s", strings.TrimPrefix(msg, "refused: "))
+	}
+	return errors.New(msg)
+}
+
+// runeStart moves n back to the start of a UTF-8 character, so a cut never splits one.
+func runeStart(s string, n int) int {
+	for n > 0 && n < len(s) && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return n
 }
 
 // fresh brings the clone up to date for a read.
@@ -239,7 +262,7 @@ func anyWord(s string, words []string) bool {
 
 func cut(s string, n int) string {
 	if len(s) > n {
-		return s[:n] + "…"
+		return s[:runeStart(s, n)] + "…"
 	}
 	return s
 }
@@ -363,7 +386,7 @@ func (o *Obsidian) read(c *call, raw json.RawMessage) (string, error) {
 	}
 	body := string(data)
 	if limit := tools.MaxOutput - 8<<10; len(body) > limit {
-		body = body[:limit] + fmt.Sprintf("\n[cut: note is %d bytes]", len(data))
+		body = body[:runeStart(body, limit)] + fmt.Sprintf("\n[cut: note is %d bytes]", len(data))
 	}
 	out := "hash: " + hashOf(data)[:16] + "\n\n" + body
 	if links := c.outgoing(a.Path, string(data), notes(c.repo.dir)); len(links) > 0 {

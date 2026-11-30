@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
@@ -293,5 +294,45 @@ func TestBusyVaultGivesUp(t *testing.T) {
 	_, err := runTool(t, o, ctx, c, "obsidian_list", `{}`)
 	if err == nil || !strings.Contains(err.Error(), "busy") || time.Since(start) > 2*time.Second {
 		t.Fatalf("got %v after %v", err, time.Since(start))
+	}
+}
+
+// Minor: errors never show where vaults live on the server.
+func TestErrorsHideServerPaths(t *testing.T) {
+	o, c, _ := testVault(t)
+	_, err := runTool(t, o, context.Background(), c, "obsidian_list", `{"path":"work/a.md"}`)
+	if err == nil || strings.Contains(err.Error(), o.dir) || !strings.Contains(err.Error(), "work/a.md") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Minor: a call whose credentials were loaded before Disconnect does nothing after it.
+func TestCallAfterForgetIsNotConnected(t *testing.T) {
+	o, c, _ := testVault(t)
+	c["connected_at"] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	mustRun(t, o, context.Background(), c, "obsidian_list", `{}`)
+	if err := o.Forget("u1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runTool(t, o, context.Background(), c, "obsidian_create", `{"path":"work/late.md","content":"x"}`); err != tools.ErrNotConnected {
+		t.Fatalf("got %v, want ErrNotConnected", err)
+	}
+	if _, err := os.Stat(filepath.Join(o.dir, "u1")); !os.IsNotExist(err) {
+		t.Fatal("the clone came back after Forget")
+	}
+	c["connected_at"] = time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano) // connected again later
+	mustRun(t, o, context.Background(), c, "obsidian_list", `{}`)
+}
+
+// Minor: cutting text never splits a character.
+func TestCutKeepsUTF8(t *testing.T) {
+	if got := cut("aé", 2); !utf8.ValidString(got) {
+		t.Fatalf("cut split a character: %q", got)
+	}
+	o, c, push := testVault(t)
+	push("work/long.md", "x"+strings.Repeat("é", 60000))
+	out := mustRun(t, o, context.Background(), c, "obsidian_read", `{"path":"work/long.md"}`)
+	if !utf8.ValidString(out) || !strings.Contains(out, "[cut: note is") {
+		t.Fatal("read cut a note inside a character")
 	}
 }
