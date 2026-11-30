@@ -73,6 +73,14 @@ An upstream is on when its `<SYSTEM>_URL` is set. Each person then connects thei
 
 **Notion.** Each person pastes a Notion personal access token, made at [notion.so/developers/tokens](https://www.notion.so/developers/tokens). It acts as that person and reaches every page they can open. Whether members may create one depends on the plan: on Free and by default on Business, only workspace owners can; on Plus everyone can; admins can widen it on Business and Enterprise. A token reaches one workspace, so the connect page takes up to three, one per workspace. Search looks in each and labels every result with its workspace; the other tools take an ID and use whichever token can open it. The tools search, read pages as markdown, query databases, create pages and add content to the end of a page. Nothing deletes, moves or edits existing content.
 
+**Obsidian.** Turned on by `OBSIDIAN_DIR` rather than a URL, since each person brings their own vault: a git repository holding an Obsidian vault, reached over SSH. On **Obsidian** (`/connect/obsidian`) a person pastes the repository's SSH address (`git@github.com:you/vault.git` or `ssh://git@host:port/path`; https is not accepted). valetkey reads the host's SSH key, makes an ed25519 deploy key for that vault, and shows its public half. The person adds it to the repository's deploy keys, with write access if agents should write, and presses connect; valetkey then clones the default branch. For github.com, gitlab.com and bitbucket.org the host key must be one the host publishes; for any other host the page shows its fingerprint for the person to check. Later connections must present the same host key.
+
+The clone lives in `OBSIDIAN_DIR/<user id>` and is only a cache of the repository. Reads fetch when the last fetch is older than 30 seconds; writes fetch, commit and push at once, to the default branch. A commit's author is the person, its committer `valetkey`, and its message names the tool, the note and the calling token. When the repository moved in between, valetkey starts over from it once, so `obsidian_replace` is refused when the note changed since the agent read it. The tools search notes by words, list folders, read a note with its hash and links, show links and backlinks, create a note, add to the end of one, and replace a note's text. Nothing deletes or moves notes, and only `.md` files are read or written. Paths are relative to the vault; `..`, names starting with `.` (such as `.git` and `.obsidian`) and symbolic links are refused.
+
+Limits: one vault per person; a clone over `OBSIDIAN_MAX_MB` (default 200) is refused; a note written by a tool is at most 256 KiB. The clone and its lock are local, so run one valetkey process when Obsidian is on.
+
+*Vault conventions.* Without embeddings, agents find their way by structure. A frontmatter `description:` line on each note shows in folder listings, and an index note per topic that links to the rest gives agents a place to start.
+
 **Argo CD.** Each person signs in through Argo CD's own SSO, the way `argocd login --sso` does. The connect page links to Argo CD's login with the CLI's Dex client. The browser lands on `http://localhost:8085/auth/callback?code=…`, which does not load, and the person pastes that address back. The login lasts about a day. An API token that does not expire, such as a project role token, can be pasted instead. A username and password are not accepted.
 
 Add `<SYSTEM>_INSECURE=true` to skip TLS verification for an endpoint with a self-signed certificate, for example `JENKINS_INSECURE=true`.
@@ -168,6 +176,7 @@ The form stores the scope as a JSON object with these keys. Each of your own ser
 | `loki` | One stream selector, or a list | `"loki": ["{app=\"web\"}", "{app=\"api\"}"]` | a stream selector in the query is not listed, or the query has none |
 | `argocd` | An app name, or a list of them | `"argocd": ["web", "api"]` | the `app` argument is not in the list |
 | `notion` | A page or database ID or link, or a list of them | `"notion": ["https://www.notion.so/acme/Runbooks-1a2b..."]` | the page or database is neither listed nor inside a listed one, which valetkey asks Notion by walking up to 12 parents; search hides results outside it. In dry run a write is not checked, since nothing is sent |
+| `obsidian` | A folder or note path, or a list of them | `"obsidian": ["work/", "shared/index.md"]` | the note or folder is outside every listed one. Search, listings, backlinks and resolved links leave out notes outside the scope |
 | `metrics` | One set of `label="value"` matchers | `"metrics": "{namespace=\"web\"}"` | any series selector in the query lacks one of the matchers, including a bare `sum(up)`, or the query cannot be parsed |
 
 A whole scope for a token that deploys one service looks like this:
@@ -246,6 +255,8 @@ Names and defaults match [.env.example](.env.example).
 | `BITBUCKET_URL`, `BITBUCKET_INSECURE` | no | | Turns Bitbucket on, `true` skips TLS verification |
 | `GITLAB_URL`, `GITLAB_INSECURE` | no | | Turns GitLab on, `true` skips TLS verification |
 | `NOTION_URL`, `NOTION_INSECURE` | no | | Turns Notion on, `true` skips TLS verification |
+| `OBSIDIAN_DIR` | no | | Turns Obsidian on; the directory holding vault clones, for example `/data/obsidian` in the image |
+| `OBSIDIAN_MAX_MB` | no | `200` | The most one vault clone may take |
 | `UPSTREAM_ALLOW_HOSTS` | no | | Exact host names of MCP servers that may use http and skip the address check, comma-separated |
 
 ## More
