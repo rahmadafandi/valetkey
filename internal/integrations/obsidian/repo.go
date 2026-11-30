@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -245,41 +246,101 @@ func readOnly(err error) bool {
 	return strings.Contains(s, "read only") || strings.Contains(s, "read-only") || strings.Contains(s, "write access")
 }
 
+// errEmptyRepo marks a repository with no commits yet, such as one just made on GitHub.
+var errEmptyRepo = errors.New("the repository is empty")
+
+// starterFiles are the first commit valetkey makes in an empty repository: an
+// index note to start from, and Obsidian's per-device layout files kept out of git.
+var starterFiles = map[string]string{
+	"index.md":   "---\ndescription: where to start\n---\n# Index\n\nLink the main notes of each topic from here.\n",
+	".gitignore": ".obsidian/workspace.json\n.obsidian/workspace-mobile.json\n.trash/\n",
+}
+
+// seed makes the first commit of an empty repository on branch main and pushes it.
+func seed(ctx context.Context, url string, auth transport.AuthMethod, email string) error {
+	dir, err := os.MkdirTemp("", "valetkey-seed-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	main := plumbing.NewBranchReferenceName("main")
+	g, err := git.PlainInitWithOptions(dir, &git.PlainInitOptions{InitOptions: git.InitOptions{DefaultBranch: main}})
+	if err != nil {
+		return err
+	}
+	if _, err := g.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{url}}); err != nil {
+		return err
+	}
+	wt, err := g.Worktree()
+	if err != nil {
+		return err
+	}
+	for name, content := range starterFiles {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			return err
+		}
+		if _, err := wt.Add(name); err != nil {
+			return err
+		}
+	}
+	now := time.Now()
+	name, _, _ := strings.Cut(email, "@")
+	if _, err := wt.Commit("Start the vault\n\nValetkey-Caller: connect page\n", &git.CommitOptions{
+		Author:    &object.Signature{Name: name, Email: email, When: now},
+		Committer: &object.Signature{Name: "valetkey", Email: email, When: now},
+	}); err != nil {
+		return err
+	}
+	err = g.PushContext(ctx, &git.PushOptions{Auth: auth, RemoteName: "origin",
+		RefSpecs: []config.RefSpec{config.RefSpec(main.String() + ":" + main.String())}})
+	if err != nil && readOnly(err) {
+		return errors.New("the repository is empty and the deploy key is read-only; allow write access so valetkey can make the first commit, or push one yourself")
+	}
+	return err
+}
+
 // defaultBranch asks the remote which branch its HEAD names.
 func defaultBranch(ctx context.Context, url string, auth transport.AuthMethod) (string, error) {
 	rem := git.NewRemote(nil, &config.RemoteConfig{Name: "origin", URLs: []string{url}})
 	refs, err := rem.ListContext(ctx, &git.ListOptions{Auth: auth})
+	if errors.Is(err, transport.ErrEmptyRemoteRepository) {
+		return "", errEmptyRepo
+	}
 	if err != nil {
 		return "", err
 	}
 	var head *plumbing.Reference
+	var branches []string
 	for _, ref := range refs {
-		if ref.Name() == plumbing.HEAD {
+		switch {
+		case ref.Name() == plumbing.HEAD:
 			head = ref
+		case ref.Name().IsBranch():
+			branches = append(branches, ref.Name().Short())
 		}
 	}
-	if head == nil {
-		return "", errors.New("the repository has no default branch yet; push a first commit to it")
+	if len(branches) == 0 {
+		return "", errEmptyRepo
 	}
-	if head.Type() == plumbing.SymbolicReference && head.Target().IsBranch() {
+	// HEAD may name a branch that does not exist, such as a repository whose
+	// default branch is set to main but whose first push was another branch.
+	if head != nil && head.Type() == plumbing.SymbolicReference && slices.Contains(branches, head.Target().Short()) {
 		return head.Target().Short(), nil
 	}
-	// Without a symbolic HEAD, pick the branch HEAD points at, preferring main and master.
-	var found []string
-	for _, ref := range refs {
-		if ref.Name().IsBranch() && ref.Hash() == head.Hash() {
-			found = append(found, ref.Name().Short())
-		}
-	}
-	for _, pref := range []string{"main", "master"} {
-		for _, b := range found {
-			if b == pref {
-				return b, nil
+	if head != nil && head.Type() == plumbing.HashReference {
+		for _, ref := range refs {
+			if ref.Name().IsBranch() && ref.Hash() == head.Hash() && slices.Contains([]string{"main", "master"}, ref.Name().Short()) {
+				return ref.Name().Short(), nil
 			}
 		}
 	}
-	if len(found) > 0 {
-		return found[0], nil
+	for _, pref := range []string{"main", "master"} {
+		if slices.Contains(branches, pref) {
+			return pref, nil
+		}
+	}
+	if len(branches) == 1 {
+		return branches[0], nil
 	}
 	return "", errors.New("could not tell which branch is the repository's default")
 }

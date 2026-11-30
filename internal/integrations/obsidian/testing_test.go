@@ -80,3 +80,16 @@ func commitFile(t *testing.T, r *git.Repository, dir, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+// newEmptyRemote is a bare repository with no commits, like a repository just made on GitHub.
+func newEmptyRemote(t *testing.T) string {
+	t.Helper()
+	installTestProtocol.Do(func() {
+		client.InstallProtocol("vktest", server.NewClient(server.NewFilesystemLoader(osfs.New("/"))))
+	})
+	bare := filepath.Join(t.TempDir(), "vault.git")
+	if _, err := git.PlainInit(bare, true); err != nil {
+		t.Fatal(err)
+	}
+	return "vktest://local" + bare
+}

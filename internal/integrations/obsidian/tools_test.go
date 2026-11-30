@@ -336,3 +336,38 @@ func TestCutKeepsUTF8(t *testing.T) {
 		t.Fatal("read cut a note inside a character")
 	}
 }
+
+// A new Obsidian user connects a repository they just made: valetkey makes the first commit.
+func TestFinishSeedsEmptyRepository(t *testing.T) {
+	url := newEmptyRemote(t)
+	o := New(t.TempDir(), 10<<20, nil)
+	o.endpoint = func(context.Context, tools.Creds) (string, transport.AuthMethod, error) { return url, nil, nil }
+	o.maxAge = 0
+	c, err := o.Finish(context.Background(), tools.Creds{"user": "u1", "email": "rahmad@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c["branch"] != "main" {
+		t.Fatalf("branch %q, want main", c["branch"])
+	}
+	out := mustRun(t, o, context.Background(), c, "obsidian_list", `{}`)
+	if !strings.Contains(out, "index.md") {
+		t.Fatalf("list after seeding:\n%s", out)
+	}
+	g, err := git.PlainOpen(strings.TrimPrefix(url, "vktest://local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := g.Reference("refs/heads/main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit, _ := g.CommitObject(ref.Hash())
+	if _, err := commit.File(".gitignore"); err != nil {
+		t.Fatal("the first commit has no .gitignore")
+	}
+	if commit.Author.Email != "rahmad@example.com" || commit.Committer.Name != "valetkey" {
+		t.Fatalf("author %v committer %v", commit.Author, commit.Committer)
+	}
+	mustRun(t, o, context.Background(), c, "obsidian_create", `{"path":"first.md","content":"hello"}`)
+}

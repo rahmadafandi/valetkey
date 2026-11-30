@@ -168,6 +168,13 @@ func (o *Obsidian) Finish(ctx context.Context, pending tools.Creds) (tools.Creds
 		return nil, explain(err)
 	}
 	branch, err := defaultBranch(ctx, url, auth)
+	if errors.Is(err, errEmptyRepo) {
+		// A new vault: make the first commit, then connect as usual.
+		if err := seed(ctx, url, auth, pending["email"]); err != nil {
+			return nil, explain(err)
+		}
+		branch, err = defaultBranch(ctx, url, auth)
+	}
 	if err != nil {
 		return nil, explain(err)
 	}
