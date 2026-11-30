@@ -139,6 +139,49 @@
 {{end}}
 {{template "bottom"}}{{end}}
 
+{{define "obsidian"}}{{template "top" (page "Connect Obsidian" .Email "home")}}
+<h1>Connect Obsidian</h1>
+<p class="lead">Your agents read and write your Obsidian vault through a git repository. valetkey makes a key that opens only that repository; you add it there yourself.</p>
+<div class="card">
+  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+  {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+  {{if .Connected}}
+  <p class="notice">Connected to <code>{{.URL}}</code>, branch <code>{{.Branch}}</code>.</p>
+  <ul>
+    <li>Last brought up to date: {{if .LastSync}}{{.LastSync}}{{else}}not since valetkey started{{end}}{{if .Commit}}, at commit <code>{{.Commit}}</code>{{end}}</li>
+    <li>Agents can write: {{.Access}}</li>
+  </ul>
+  <form method="post" action="/connect/obsidian" class="actions">
+    <button class="btn danger" type="submit" name="action" value="disconnect" data-confirm="Disconnect Obsidian? Your agents lose access to the vault until you connect again.">Disconnect Obsidian</button>
+  </form>
+  {{else if .Pending}}
+  <p>Add this key to <code>{{.URL}}</code>:</p>
+  <div class="addr">
+    <code id="deploy-key">{{.PublicKey}}</code>
+    <button class="btn copy" type="button" data-copy="deploy-key" hidden>Copy</button>
+  </div>
+  <ol>
+    <li>Open the repository's settings, then Deploy keys (on GitLab: Settings, Repository, Deploy keys).</li>
+    <li>Add a key, paste the line above, and allow write access if your agents should write notes.</li>
+    <li>Come back and press Connect.</li>
+  </ol>
+  <p class="muted">{{.Host}} presented the host key <code>{{.Fingerprint}}</code>.{{if .Pinned}} It matches what {{.Host}} publishes.{{else}} Check that this matches what your git host publishes before you connect.{{end}}</p>
+  <form method="post" action="/connect/obsidian" class="actions">
+    <button class="btn primary" type="submit" name="action" value="finish" data-busy="Connecting and copying the vault…">I added the key, connect</button>
+    <button class="btn" type="submit" name="action" value="restart">Start over</button>
+  </form>
+  {{else}}
+  <form method="post" action="/connect/obsidian">
+    <label for="url">Repository address (SSH)</label>
+    <input id="url" type="text" name="url" autocomplete="off" placeholder="git@github.com:you/vault.git">
+    <div class="actions">
+      <button class="btn primary" type="submit" name="action" value="prepare" data-busy="Checking the git host…">Next</button>
+    </div>
+  </form>
+  {{end}}
+</div>
+{{template "bottom"}}{{end}}
+
 {{define "tokens"}}{{template "top" (page "Tokens" .Email "tokens")}}
 <h1>Personal access tokens</h1>
 <p class="lead">For bots and scripts that cannot sign in through a browser. A token acts as you, with your connections, but only within the tools and scope you give it.</p>

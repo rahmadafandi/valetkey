@@ -85,13 +85,17 @@ type Web struct {
 	AdminEmails  []string
 	PublicURL    string
 	Log          *slog.Logger
-	Proxy        *proxy.Proxy    // the user's own MCP servers
-	Guard        *netguard.Guard // checks a server's URL before anything is stored
+	Proxy        *proxy.Proxy      // the user's own MCP servers
+	Guard        *netguard.Guard   // checks a server's URL before anything is stored
+	Obsidian     ObsidianConnector // nil when OBSIDIAN_DIR is not set
 }
 
 func (h *Web) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /fonts/", ui.Fonts())
 	mux.HandleFunc("GET /{$}", h.home)
+	// More specific than /connect/{system}: Obsidian connects in two steps.
+	mux.HandleFunc("GET /connect/obsidian", h.obsidianPage)
+	mux.HandleFunc("POST /connect/obsidian", h.obsidianSubmit)
 	mux.HandleFunc("GET /connect/{system}", h.connectForm)
 	mux.HandleFunc("POST /connect/{system}", h.connectSubmit)
 	mux.HandleFunc("GET /tokens", h.tokens)
