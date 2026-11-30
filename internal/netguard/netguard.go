@@ -104,11 +104,18 @@ func (g *Guard) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
-func (g *Guard) dial(ctx context.Context, network, addr string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(addr)
+// Resolve returns the first address of host that a connection may use: any
+// answer for an allowed host, otherwise only when every answer is public. Dial
+// that address itself, so a second DNS answer cannot differ.
+func (g *Guard) Resolve(ctx context.Context, host string) (netip.Addr, error) {
+	addrs, err := g.resolveAll(ctx, host)
 	if err != nil {
-		return nil, err
+		return netip.Addr{}, err
 	}
+	return addrs[0], nil
+}
+
+func (g *Guard) resolveAll(ctx context.Context, host string) ([]netip.Addr, error) {
 	addrs, err := g.lookup(ctx, host)
 	if err != nil {
 		return nil, err
@@ -127,6 +134,18 @@ func (g *Guard) dial(ctx context.Context, network, addr string) (net.Conn, error
 				return nil, fmt.Errorf("netguard: %s resolves to %s, which is %w", host, a, ErrNotPublic)
 			}
 		}
+	}
+	return addrs, nil
+}
+
+func (g *Guard) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	addrs, err := g.resolveAll(ctx, host)
+	if err != nil {
+		return nil, err
 	}
 	// Dial the checked addresses themselves, so a second DNS answer cannot differ,
 	// under one deadline, so many unreachable answers cannot stretch it.

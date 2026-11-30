@@ -46,7 +46,7 @@ type ServerRows map[string][]string
 
 // ReservedKeys are the scope keys of the built-in integrations, on or off. No
 // server of a user's own may take one of these names.
-var ReservedKeys = []string{"argocd", "bitbucket", "gitlab", "jenkins", "loki", "metrics", "notion"}
+var ReservedKeys = []string{"argocd", "bitbucket", "gitlab", "jenkins", "loki", "metrics", "notion", "obsidian"}
 
 // ParseScope reads a scope object against the enabled integrations. A key that
 // is not an integration's names one of the user's servers and holds an object
@@ -105,6 +105,22 @@ func ScopeOf(ctx context.Context) (scope any, ok bool) {
 }
 
 type scopeValue struct{ v any }
+
+type callerCtxKey struct{}
+
+// WithCaller names who makes a tool call, for upstreams that record it, such as a commit trailer.
+func WithCaller(ctx context.Context, label string) context.Context {
+	return context.WithValue(ctx, callerCtxKey{}, label)
+}
+
+// CallerOf returns the name of the personal access token making the call, or
+// "OAuth session" for a signed-in client.
+func CallerOf(ctx context.Context) string {
+	if s, ok := ctx.Value(callerCtxKey{}).(string); ok && s != "" {
+		return s
+	}
+	return "OAuth session"
+}
 
 // WithScope hands a tool's Run the parsed scope a token gives its integration.
 func WithScope(ctx context.Context, scope any) context.Context {

@@ -85,6 +85,8 @@ func (fake) Tools() []Tool {
 			Run: func(context.Context, Creds, json.RawMessage) (string, error) {
 				return strings.Repeat("x", MaxOutput+500), nil
 			}},
+		{Name: "fake_caller", Description: "caller", Schema: Object(nil),
+			Run: func(ctx context.Context, _ Creds, _ json.RawMessage) (string, error) { return CallerOf(ctx), nil }},
 		{Name: "fake_panic", Description: "panic", Schema: Object(nil),
 			Run: func(context.Context, Creds, json.RawMessage) (string, error) { panic("boom") }},
 		{Name: "fake_slow", Description: "slow", Schema: Object(nil), Timeout: 50 * time.Millisecond,
@@ -120,6 +122,11 @@ func serveAudit(t *testing.T, audit Audit) string {
 			return &mcpauth.TokenInfo{UserID: "u1", Expiration: time.Now().Add(time.Hour), Extra: map[string]any{
 				"email":        "u1@example.com",
 				RestrictionKey: &Restriction{Name: "atlas", Tools: []string{"fake_echo", "bitbucket_fake"}, Scope: Scope{"fake": []string{"acme/web"}}},
+			}}, nil
+		}
+		if tok == "caller" {
+			return &mcpauth.TokenInfo{UserID: "u1", Expiration: time.Now().Add(time.Hour), Extra: map[string]any{
+				RestrictionKey: &Restriction{Name: "office-agent", Tools: []string{"fake_caller"}, Scope: Scope{"fake": []string{}}},
 			}}, nil
 		}
 		if budget, ok := budgets[tok]; ok {
@@ -779,5 +786,21 @@ func TestLimitedWriteFinishesItsReservation(t *testing.T) {
 	a.writes = 3
 	if _, isErr := call(t, cs, "fake_deploy", nil); !isErr || a.calls[2].ID != "reserved" || a.calls[2].Outcome != "refused" {
 		t.Errorf("over the limit: %+v; the reservation must end as refused", a.calls[2])
+	}
+}
+
+func TestCallerLabel(t *testing.T) {
+	url := serve(t)
+	if out, _ := call(t, connect(t, url, "caller"), "fake_caller", nil); out != "office-agent" {
+		t.Fatalf("token caller = %q, want office-agent", out)
+	}
+	if out, _ := call(t, connect(t, url, "t1"), "fake_caller", nil); out != "OAuth session" {
+		t.Fatalf("oauth caller = %q, want OAuth session", out)
+	}
+}
+
+func TestReservedKeysIncludeObsidian(t *testing.T) {
+	if !slices.Contains(ReservedKeys, "obsidian") {
+		t.Fatal("obsidian is not a reserved scope key")
 	}
 }

@@ -446,3 +446,34 @@ func TestClientsShareTransport(t *testing.T) {
 		t.Fatal("two Guards share a transport")
 	}
 }
+
+func TestResolve(t *testing.T) {
+	ctx := context.Background()
+	answers := map[string][]string{
+		"pub.example":   {"140.82.112.3"},
+		"mixed.example": {"140.82.112.3", "10.0.0.1"},
+		"lan.example":   {"10.0.0.5"},
+	}
+	g := &Guard{AllowHosts: []string{"lan.example"}, Lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
+		var out []netip.Addr
+		for _, a := range answers[host] {
+			out = append(out, netip.MustParseAddr(a))
+		}
+		return out, nil
+	}}
+	if a, err := g.Resolve(ctx, "pub.example"); err != nil || a != netip.MustParseAddr("140.82.112.3") {
+		t.Fatalf("pub.example: %v %v", a, err)
+	}
+	if _, err := g.Resolve(ctx, "mixed.example"); !errors.Is(err, ErrNotPublic) {
+		t.Fatalf("mixed.example: %v", err)
+	}
+	if a, err := g.Resolve(ctx, "lan.example"); err != nil || a != netip.MustParseAddr("10.0.0.5") {
+		t.Fatalf("allowed lan.example: %v %v", a, err)
+	}
+	if _, err := g.Resolve(ctx, "127.0.0.1"); !errors.Is(err, ErrNotPublic) {
+		t.Fatalf("127.0.0.1: %v", err)
+	}
+	if _, err := g.Resolve(ctx, "none.example"); err == nil {
+		t.Fatal("a host without addresses resolved")
+	}
+}

@@ -142,6 +142,9 @@ func handler(in Integration, t Tool, load LoadCreds, publicURL string, log *slog
 			email, _ = ti.Extra["email"].(string)
 		}
 		r := RestrictionOf(req.Extra.TokenInfo)
+		if r != nil {
+			ctx = WithCaller(ctx, r.Name)
+		}
 		var out string
 		var err error
 		var dryRun bool
