@@ -194,3 +194,19 @@ func TestFailedWriteLeavesNoFile(t *testing.T) {
 		t.Fatal("a refused write left a file behind")
 	}
 }
+
+// Review: when the push and the cleanup both fail (the git host went away mid
+// write), the push's error is what the agent sees, and the next read fetches
+// again instead of showing the unpushed note.
+func TestFailedWriteForcesNextFetch(t *testing.T) {
+	url, _ := newRemote(t, nil)
+	r := testRepo(t, url)
+	r.beforePush = func() { os.RemoveAll(strings.TrimPrefix(url, "vktest://local")) }
+	_, err := r.write(context.Background(), "new.md", author{Email: "a@b.c"}, "obsidian_create", create("unpushed\n"))
+	if err == nil || !strings.Contains(err.Error(), "push") {
+		t.Fatalf("got %v, want the push's own error", err)
+	}
+	if !r.last.IsZero() {
+		t.Fatal("a failed write left the clone marked fresh, so reads would show the unpushed note")
+	}
+}

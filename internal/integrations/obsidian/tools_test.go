@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,11 +30,12 @@ var vaultFiles = map[string]string{
 func testVault(t *testing.T) (*Obsidian, tools.Creds, func(path, content string)) {
 	t.Helper()
 	url, push := newRemote(t, vaultFiles)
-	addSymlink(t, url, "work/evil.md", "/etc/passwd")
+	// Relative, so it escapes the clone: go-git keeps absolute targets inside it.
+	addSymlink(t, url, "work/evil.md", strings.Repeat("../", 40)+"etc/passwd")
 	o := New(t.TempDir(), 10<<20, nil)
 	o.endpoint = func(context.Context, tools.Creds) (string, transport.AuthMethod, error) { return url, nil, nil }
 	o.maxAge = 0
-	return o, tools.Creds{"user": "u1", "email": "rahmad@example.com", "branch": "master"}, push
+	return o, tools.Creds{"user": "u1", "email": "rahmad@example.com", "branch": "master", "test_url": url}, push
 }
 
 func addSymlink(t *testing.T, url, path, target string) {
@@ -221,5 +223,75 @@ func TestNotConnected(t *testing.T) {
 	o := New(t.TempDir(), 1, nil)
 	if _, err := runTool(t, o, context.Background(), tools.Creds{}, "obsidian_list", `{}`); err != tools.ErrNotConnected {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// Review: fetches must dial the address resolved for this call, not the one saved at clone time.
+func TestEndpointChangeIsFollowed(t *testing.T) {
+	o, c, _ := testVault(t)
+	ctx := context.Background()
+	mustRun(t, o, ctx, c, "obsidian_read", `{"path":"work/b.md"}`)
+	// The same repository answering at another address: a copy of it with one more commit.
+	bareA := strings.TrimPrefix(c["test_url"], "vktest://local")
+	bareB := filepath.Join(t.TempDir(), "vault.git")
+	if err := os.CopyFS(bareB, os.DirFS(bareA)); err != nil {
+		t.Fatal(err)
+	}
+	urlB := "vktest://local" + bareB
+	work := t.TempDir()
+	g, err := git.PlainClone(work, false, &git.CloneOptions{URL: urlB})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, g, work, "work/b.md", "# B\nserved from the new address\n")
+	if err := g.Push(&git.PushOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	o.endpoint = func(context.Context, tools.Creds) (string, transport.AuthMethod, error) { return urlB, nil, nil }
+	if out := mustRun(t, o, ctx, c, "obsidian_read", `{"path":"work/b.md"}`); !strings.Contains(out, "served from the new address") {
+		t.Fatalf("read still used the old address:\n%s", out)
+	}
+}
+
+// Review: a write must refuse a symlinked note before reading through it. A link
+// to a FIFO stands in for /dev/zero: reading through it never ends.
+func TestWriteRefusesSymlinkBeforeReading(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skip("no mkfifo here:", err)
+	}
+	url, _ := newRemote(t, vaultFiles)
+	// go-git keeps absolute link targets inside the clone, so escape with a relative one.
+	addSymlink(t, url, "work/d.md", strings.Repeat("../", 40)+strings.TrimPrefix(fifo, "/"))
+	o := New(t.TempDir(), 10<<20, nil)
+	o.endpoint = func(context.Context, tools.Creds) (string, transport.AuthMethod, error) { return url, nil, nil }
+	c := tools.Creds{"user": "u1", "email": "rahmad@example.com", "branch": "master"}
+	done := make(chan error, 1)
+	go func() {
+		_, err := runTool(t, o, context.Background(), c, "obsidian_append", `{"path":"work/d.md","content":"x"}`)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !tools.IsRefusal(err) {
+			t.Fatalf("got %v, want a refusal", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("append read through the symlink and never returned")
+	}
+}
+
+// Review: a call waiting for a busy vault gives up when its own time runs out.
+func TestBusyVaultGivesUp(t *testing.T) {
+	o, c, _ := testVault(t)
+	p := o.person("u1")
+	p.lock <- struct{}{}
+	defer func() { <-p.lock }()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := runTool(t, o, ctx, c, "obsidian_list", `{}`)
+	if err == nil || !strings.Contains(err.Error(), "busy") || time.Since(start) > 2*time.Second {
+		t.Fatalf("got %v after %v", err, time.Since(start))
 	}
 }

@@ -35,7 +35,7 @@ type Obsidian struct {
 }
 
 type person struct {
-	mu       sync.Mutex
+	lock     chan struct{} // holds one token while a call uses the clone
 	last     time.Time
 	writable *bool // learned from the last push in this process
 }
@@ -60,7 +60,7 @@ func (o *Obsidian) Validate(context.Context, tools.Creds) error {
 }
 
 func (o *Obsidian) person(user string) *person {
-	p, _ := o.people.LoadOrStore(user, &person{})
+	p, _ := o.people.LoadOrStore(user, &person{lock: make(chan struct{}, 1)})
 	return p.(*person)
 }
 
@@ -88,9 +88,13 @@ func (o *Obsidian) open(ctx context.Context, c tools.Creds) (r *repo, p *person,
 		return nil, nil, nil, explain(err)
 	}
 	p = o.person(user)
-	p.mu.Lock()
+	select {
+	case p.lock <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, nil, errors.New("the vault is busy with another call that is still talking to the git host; try again shortly")
+	}
 	r = &repo{dir: filepath.Join(o.dir, user), url: url, auth: auth, branch: c["branch"], max: o.max, last: &p.last}
-	return r, p, p.mu.Unlock, nil
+	return r, p, func() { <-p.lock }, nil
 }
 
 // explain turns git and SSH failures into words a person can act on.
@@ -182,8 +186,8 @@ func (o *Obsidian) Finish(ctx context.Context, pending tools.Creds) (tools.Creds
 // Forget removes the person's clone.
 func (o *Obsidian) Forget(userID string) error {
 	p := o.person(userID)
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.lock <- struct{}{}
+	defer func() { <-p.lock }()
 	p.last, p.writable = time.Time{}, nil
 	return os.RemoveAll(filepath.Join(o.dir, userID))
 }
@@ -193,8 +197,12 @@ func (o *Obsidian) Forget(userID string) error {
 // (true), was denied (false) or has not happened (nil).
 func (o *Obsidian) Status(userID string) (lastSync time.Time, commit string, writable *bool) {
 	p := o.person(userID)
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	select {
+	case p.lock <- struct{}{}:
+		defer func() { <-p.lock }()
+	default:
+		return time.Time{}, "", nil // a call is using the vault; the page shows nothing rather than wait
+	}
 	if g, err := git.PlainOpen(filepath.Join(o.dir, userID)); err == nil {
 		if h, err := g.Head(); err == nil {
 			commit = h.Hash().String()[:7]

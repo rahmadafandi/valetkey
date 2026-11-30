@@ -106,7 +106,8 @@ func (r *repo) reset(ctx context.Context) error {
 		}
 	}
 	spec := config.RefSpec("+" + r.ref().String() + ":" + r.remoteRef().String())
-	err = g.FetchContext(ctx, &git.FetchOptions{Auth: r.auth, RefSpecs: []config.RefSpec{spec}, Force: true})
+	// RemoteURL: dial the address resolved for this call, not the one saved at clone time.
+	err = g.FetchContext(ctx, &git.FetchOptions{RemoteURL: r.url, Auth: r.auth, RefSpecs: []config.RefSpec{spec}, Force: true})
 	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		return fmt.Errorf("could not fetch the vault: %w", err)
 	}
@@ -142,8 +143,14 @@ func (r *repo) write(ctx context.Context, rel string, a author, tool string,
 		if err == nil {
 			return out, nil
 		}
-		if rerr := r.reset(ctx); rerr != nil {
-			return nil, rerr
+		// Never let a later read see what was not pushed: mark the clone stale and
+		// clean it up even when the call's own time has run out.
+		*r.last = time.Time{}
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		rerr := r.reset(cctx)
+		cancel()
+		if rerr != nil {
+			return nil, err
 		}
 		switch {
 		case !moved(err):
@@ -162,6 +169,10 @@ func moved(err error) bool {
 func (r *repo) writeOnce(ctx context.Context, rel string, a author, tool string,
 	apply func([]byte, bool) ([]byte, error), first bool) ([]byte, error) {
 	full := filepath.Join(r.dir, filepath.FromSlash(rel))
+	// Before reading: a committed link could point at /dev/zero or a FIFO and never end.
+	if err := noSymlink(r.dir, rel); err != nil {
+		return nil, tools.Refuse("%s: %v", tool, err)
+	}
 	cur, err := os.ReadFile(full)
 	exists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -200,7 +211,7 @@ func (r *repo) writeOnce(ctx context.Context, rel string, a author, tool string,
 	if first && r.beforePush != nil {
 		r.beforePush()
 	}
-	err = g.PushContext(ctx, &git.PushOptions{Auth: r.auth, RemoteName: "origin",
+	err = g.PushContext(ctx, &git.PushOptions{RemoteURL: r.url, Auth: r.auth, RemoteName: "origin",
 		RefSpecs: []config.RefSpec{config.RefSpec(r.ref().String() + ":" + r.ref().String())}})
 	switch {
 	case err == nil:
