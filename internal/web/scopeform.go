@@ -31,6 +31,7 @@ var familyTexts = map[string]familyText{
 	"loki":      {Label: "Loki stream selectors", Note: "A query may only use the selectors listed here.", Placeholder: `{app="web"}`},
 	"metrics":   {Label: "Metrics selector", Note: "One selector. Every query must carry its labels.", Placeholder: `{namespace="web"}`, Single: true},
 	"argocd":    {Label: "Argo CD apps", Note: "App names.", Placeholder: "web"},
+	"obsidian":  {Label: "Obsidian folders and notes", Note: "Folders such as work/ and notes such as work/index.md. A single / is the whole vault.", Placeholder: "work/"},
 	"notion":    {Label: "Notion pages", Note: "Page or database IDs or links. The token reaches those and everything under them."},
 }
 

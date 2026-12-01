@@ -176,7 +176,7 @@ The form stores the scope as a JSON object with these keys. Each of your own ser
 | `loki` | One stream selector, or a list | `"loki": ["{app=\"web\"}", "{app=\"api\"}"]` | a stream selector in the query is not listed, or the query has none |
 | `argocd` | An app name, or a list of them | `"argocd": ["web", "api"]` | the `app` argument is not in the list |
 | `notion` | A page or database ID or link, or a list of them | `"notion": ["https://www.notion.so/acme/Runbooks-1a2b..."]` | the page or database is neither listed nor inside a listed one, which valetkey asks Notion by walking up to 12 parents; search hides results outside it. In dry run a write is not checked, since nothing is sent |
-| `obsidian` | A folder or note path, or a list of them | `"obsidian": ["work/", "shared/index.md"]` | the note or folder is outside every listed one. Search, listings, backlinks and resolved links leave out notes outside the scope |
+| `obsidian` | A folder or note path, or a list of them; `"/"` is the whole vault | `"obsidian": ["work/", "shared/index.md"]` | the note or folder is outside every listed one. Search, listings, backlinks and resolved links leave out notes outside the scope |
 | `metrics` | One set of `label="value"` matchers | `"metrics": "{namespace=\"web\"}"` | any series selector in the query lacks one of the matchers, including a bare `sum(up)`, or the query cannot be parsed |
 
 A whole scope for a token that deploys one service looks like this:

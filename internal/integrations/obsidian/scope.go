@@ -11,7 +11,8 @@ import (
 func (o *Obsidian) ScopeKey() string { return "obsidian" }
 
 // ParseScope reads one folder or note path, or a list of them. Folders are
-// stored with a trailing "/", so "work" never matches "work-old/".
+// stored with a trailing "/", so "work" never matches "work-old/". The entry
+// "/" is the whole vault, which a token only reaches when it says so.
 func (o *Obsidian) ParseScope(raw json.RawMessage) (any, error) {
 	list, err := tools.StringOrList(raw)
 	if err != nil {
@@ -19,6 +20,10 @@ func (o *Obsidian) ParseScope(raw json.RawMessage) (any, error) {
 	}
 	out := make([]string, 0, len(list))
 	for _, s := range list {
+		if s == "/" {
+			out = append(out, s)
+			continue
+		}
 		if strings.HasSuffix(s, ".md") {
 			p, err := cleanNote(s)
 			if err != nil {
@@ -32,7 +37,7 @@ func (o *Obsidian) ParseScope(raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		if f == "" {
-			return nil, errors.New("a scope entry cannot be the whole vault; leave the obsidian scope out of tokens that should not reach it, or name folders")
+			return nil, errors.New(`an empty scope entry reaches nothing; name folders or notes, or "/" for the whole vault`)
 		}
 		out = append(out, f+"/")
 	}

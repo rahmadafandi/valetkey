@@ -13,6 +13,7 @@ func TestParseScope(t *testing.T) {
 	for raw, want := range map[string][]string{
 		`"projects/halwa"`:      {"projects/halwa/"},
 		`["a/", "b.md", "c/d"]`: {"a/", "b.md", "c/d/"},
+		`"/"`:                   {"/"},
 	} {
 		got, err := o.ParseScope(json.RawMessage(raw))
 		if err != nil || !slices.Equal(got.([]string), want) {
@@ -44,6 +45,21 @@ func TestCheckScope(t *testing.T) {
 	}
 	if err := o.CheckScope([]string{"work/notes/"}, "obsidian_list", json.RawMessage(`{"path":"work"}`)); err != nil {
 		t.Errorf("list a folder leading into the scope: %v", err)
+	}
+	// "/" is the whole vault, and still not its hidden folders.
+	whole := []string{"/"}
+	for tool, args := range map[string]string{
+		"obsidian_read":   `{"path":"home/a.md"}`,
+		"obsidian_create": `{"path":"top.md","content":"x"}`,
+		"obsidian_search": `{"query":"x","path":"home"}`,
+		"obsidian_list":   `{"path":"home/deep"}`,
+	} {
+		if err := o.CheckScope(whole, tool, json.RawMessage(args)); err != nil {
+			t.Errorf("whole vault: %s %s: %v", tool, args, err)
+		}
+	}
+	if err := o.CheckScope(whole, "obsidian_read", json.RawMessage(`{"path":".git/config"}`)); err == nil {
+		t.Error("whole vault reached .git")
 	}
 	refused := []struct{ tool, args string }{
 		{"obsidian_read", `{"path":"home/a.md"}`},

@@ -75,10 +75,10 @@ func noSymlink(root, rel string) error {
 }
 
 // inScope reports whether rel is a scope entry or sits under one. Entries
-// ending in "/" are folders; others are single notes.
+// ending in "/" are folders; others are single notes. "/" is the whole vault.
 func inScope(scope []string, rel string) bool {
 	for _, e := range scope {
-		if strings.HasSuffix(e, "/") && strings.HasPrefix(rel, e) || rel == e {
+		if e == "/" || strings.HasSuffix(e, "/") && strings.HasPrefix(rel, e) || rel == e {
 			return true
 		}
 	}
