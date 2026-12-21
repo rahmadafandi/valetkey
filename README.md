@@ -164,6 +164,12 @@ A token with under 7 days left is marked on `/tokens`. **Renew**, on a token's e
 
 **Duplicate** on `/tokens` opens the create form filled in with another token's name, tools, scope, write limit and dry run. The new token gets its own value, and the original keeps working until you revoke it.
 
+### Drafting a token from an agent
+
+The tool `valetkey_token_draft` lets an agent prepare a token for you. It takes a name, the tools, a scope in the form shown under [Scope keys](#scope-keys), and optionally `expiry_days`, `max_writes_per_hour` and `dry_run`. It checks them against your tools and servers, creates nothing, and answers with a link to the create form on `/tokens`, filled in. You open the link, check what the agent asked for, and press **Create token**. The token's value shows only in your browser and never reaches the agent.
+
+The page marks a form that was filled in by a link. Read it before you create: an agent that was misled can draft a token wider than the task needs. A personal access token can call the tool only when it lists it, and the tool needs no scope.
+
 ### Scope keys
 
 The form stores the scope as a JSON object with these keys. Each of your own servers that you limit adds a key with its name, holding an object of argument to allowed values, such as `"metabase": {"database_id": ["5", "7"]}`.

@@ -33,6 +33,7 @@ valetkey sits between an AI agent and your ops tools. It acts with each person's
 - The ID token comes straight from the identity provider's token endpoint over TLS, so valetkey checks its claims (`iss`, `aud`, `email`, `email_verified`) but does not verify the signature, as OpenID Connect Core 3.1.3.7 allows. For that reason valetkey refuses to start with a plain-http `OIDC_ISSUER` unless its host is loopback.
 - Tool arguments are stored in the audit log as sent, cut to 4 KiB. That includes Jenkins build parameters, so do not pass secrets as build parameters.
 - Personal access tokens are shown once, when you create them. Revoke one on `/tokens` when you no longer need it.
+- A link can fill in the create form on `/tokens`, and the tool `valetkey_token_draft` makes such links for an agent. A link never creates a token: that takes your click on the page, which says the form came from a link. Check the tools and scope on it as you would a form someone else filled in for you.
 - `OIDC_TRUST_UNVERIFIED_EMAIL=true` makes valetkey accept whatever email the identity provider reports. Entra's `email` claim is not verified and can change over time. With this setting, prefer `ALLOWED_EMAILS`, or an issuer restricted to your own tenant.
 
 ### The network guard
