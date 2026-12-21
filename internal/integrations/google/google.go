@@ -45,8 +45,9 @@ type Google struct {
 	// refresh with a new refresh token. May be nil.
 	Save func(ctx context.Context, userID string, c tools.Creds) error
 
-	now    func() time.Time
-	tokens sync.Map // refresh token → accessToken; only ever in memory
+	now          func() time.Time
+	searchBudget int      // lookups one search may spend checking results against a scope
+	tokens       sync.Map // refresh token → accessToken; only ever in memory
 }
 
 type accessToken struct {
@@ -63,6 +64,8 @@ func New(clientID, clientSecret, publicURL string) *Google {
 		RevokeURL: "https://oauth2.googleapis.com/revoke",
 		HTTP:      upstream.Client(false),
 		now:       time.Now,
+
+		searchBudget: 200,
 	}
 }
 

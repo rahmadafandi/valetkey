@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -43,13 +46,6 @@ const (
 	orphanDoc   = "orphan-doc-001"
 )
 
-const (
-	mimeFolder   = "application/vnd.google-apps.folder"
-	mimeDoc      = "application/vnd.google-apps.document"
-	mimeSheet    = "application/vnd.google-apps.spreadsheet"
-	mimeShortcut = "application/vnd.google-apps.shortcut"
-)
-
 func tree() map[string]map[string]any {
 	file := func(id, name, mime string, parents ...string) map[string]any {
 		m := map[string]any{"id": id, "name": name, "mimeType": mime, "modifiedTime": "2026-12-01T03:04:05.000Z",
@@ -80,10 +76,67 @@ func tree() map[string]map[string]any {
 	return t
 }
 
-// driveTree serves files.get for the tree; "root" is an alias for rootID.
+// contents is what the fake's files hold, for export, download and full-text search.
+var contents = map[string]string{
+	docInside:   "# NDA\n\nThe termination clause is in section 9.",
+	sheetInside: "no,party\n1,Acme",
+	textInside:  "plain notes about termination",
+	pdfInside:   "%PDF-1.7 termination",
+	secretDoc:   "Salaries and termination pay.",
+	driveFile:   "Team plan for Q1.",
+	orphanDoc:   "A partner's termination terms.",
+}
+
+var (
+	inParentsRe = regexp.MustCompile(`'([^']+)' in parents`)
+	fullTextRe  = regexp.MustCompile(`fullText contains '((?:[^'\\]|\\.)*)'`)
+)
+
+// driveTree serves files.get, files.list, export and download for the tree;
+// "root" is an alias for rootID. status forces an HTTP status for a file ID.
 func driveTree(f *fake, t map[string]map[string]any, status map[string]int) {
 	f.drive = func(w http.ResponseWriter, r *http.Request) {
-		id := strings.TrimPrefix(r.URL.Path, "/drive/files/")
+		p := strings.TrimPrefix(r.URL.Path, "/drive")
+		q := r.URL.Query()
+		if p == "/files" {
+			var out []map[string]any
+			var ids []string
+			for id := range t {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			parent, text := "", ""
+			if m := inParentsRe.FindStringSubmatch(q.Get("q")); m != nil {
+				parent = m[1]
+			}
+			if m := fullTextRe.FindStringSubmatch(q.Get("q")); m != nil {
+				text = strings.NewReplacer(`\'`, `'`, `\\`, `\`).Replace(m[1])
+			}
+			for _, id := range ids {
+				m := t[id]
+				ps, _ := m["parents"].([]string)
+				if parent != "" && !slices.Contains(ps, parent) {
+					continue
+				}
+				if text != "" && !strings.Contains(contents[id], text) {
+					continue
+				}
+				out = append(out, m)
+			}
+			// Drive sorts for the caller only when asked to.
+			if q.Get("orderBy") == "folder,name" {
+				sort.SliceStable(out, func(i, j int) bool {
+					fi, fj := out[i]["mimeType"] == mimeFolder, out[j]["mimeType"] == mimeFolder
+					if fi != fj {
+						return fi
+					}
+					return out[i]["name"].(string) < out[j]["name"].(string)
+				})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"files": out})
+			return
+		}
+		id, export := strings.CutSuffix(strings.TrimPrefix(p, "/files/"), "/export")
 		if id == "root" {
 			id = rootID
 		}
@@ -94,6 +147,12 @@ func driveTree(f *fake, t map[string]map[string]any, status map[string]int) {
 		m, ok := t[id]
 		if !ok {
 			http.Error(w, `{"error":{"message":"File not found"}}`, http.StatusNotFound)
+			return
+		}
+		if export || q.Get("alt") == "media" {
+			f.calls["content:"+id]++
+			f.queries["content:"+id] = r.URL.RawQuery
+			w.Write([]byte(contents[id]))
 			return
 		}
 		json.NewEncoder(w).Encode(m)

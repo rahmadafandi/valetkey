@@ -263,3 +263,5 @@ func noToken(t *testing.T, err error) {
 		t.Errorf("error text carries a token: %v", err)
 	}
 }
+
+func urlUnescape(s string) (string, error) { return url.QueryUnescape(s) }
