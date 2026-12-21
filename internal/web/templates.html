@@ -184,19 +184,19 @@
 
 {{define "google"}}{{template "top" (page "Connect Google Drive" .Email "home")}}
 <h1>Connect Google Drive</h1>
-<p class="lead">Your agents read your Google Drive files through your Google account. They cannot change, share or delete anything.</p>
+<p class="lead">Your agents read and change your Google Drive files, Docs, Sheets and Slides through your Google account. They cannot share a file or delete one for good.</p>
 <div class="card">
   {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
   {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
   {{if .Connected}}
   <p class="notice">Connected{{if .Account}} as <strong>{{.Account}}</strong>{{end}}.</p>
-  <p>valetkey can read every file this Google account can open. A token reaches only the folders and files listed in its scope.</p>
+  <p>valetkey can read and change every file this Google account can open. A token reaches only the folders and files listed in its scope, and changes things only with the tools you tick for it.</p>
   <form method="post" action="/connect/google" class="actions">
     <button class="btn" type="submit" name="action" value="start">Sign in again</button>
     <button class="btn danger" type="submit" name="action" value="disconnect" data-confirm="Disconnect Google Drive? Your agents lose access to your files until you sign in again.">Disconnect Google Drive</button>
   </form>
   {{else}}
-  <p>After you sign in, valetkey can read every file your Google account can open. A token reaches only the folders and files you list in its scope, so give each agent a token of its own.</p>
+  <p>After you sign in, valetkey can read and change every file your Google account can open. A token reaches only the folders and files you list in its scope, and changes things only with the tools you tick for it, so give each agent a token of its own.</p>
   <form method="post" action="/connect/google" class="actions">
     <button class="btn primary" type="submit" name="action" value="start">Sign in with Google</button>
   </form>
