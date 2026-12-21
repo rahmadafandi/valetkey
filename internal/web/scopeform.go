@@ -33,6 +33,7 @@ var familyTexts = map[string]familyText{
 	"argocd":    {Label: "Argo CD apps", Note: "App names.", Placeholder: "web"},
 	"obsidian":  {Label: "Obsidian folders and notes", Note: "Folders such as work/ and notes such as work/index.md. A single / is the whole vault.", Placeholder: "work/"},
 	"notion":    {Label: "Notion pages", Note: "Page or database IDs or links. The token reaches those and everything under them."},
+	"google":    {Label: "Google Drive folders and files", Note: "Folder or file links or IDs. The token reaches those and everything under them. A single * is the whole Drive."},
 }
 
 // familyField is one built-in integration's scope on the form.

@@ -21,6 +21,7 @@ import (
 	"github.com/rahmadafandi/valetkey/internal/integrations/argocd"
 	"github.com/rahmadafandi/valetkey/internal/integrations/bitbucket"
 	"github.com/rahmadafandi/valetkey/internal/integrations/gitlab"
+	"github.com/rahmadafandi/valetkey/internal/integrations/google"
 	"github.com/rahmadafandi/valetkey/internal/integrations/jenkins"
 	"github.com/rahmadafandi/valetkey/internal/integrations/loki"
 	"github.com/rahmadafandi/valetkey/internal/integrations/metrics"
@@ -138,9 +139,16 @@ func buildHandler(cfg config.Config, st *store.Store, idp oauth2.Endpoint, log *
 		return nil, nil, err
 	}
 	var obs web.ObsidianConnector
+	var gdrive web.GoogleConnector
 	for _, in := range ints {
-		if o, ok := in.(*obsidian.Obsidian); ok {
-			obs = o
+		switch in := in.(type) {
+		case *obsidian.Obsidian:
+			obs = in
+		case *google.Google:
+			in.Save = func(ctx context.Context, userID string, c tools.Creds) error {
+				return cr.Save(ctx, userID, in.System(), c)
+			}
+			gdrive = in
 		}
 	}
 	draft := &web.TokenDraft{}
@@ -166,7 +174,7 @@ func buildHandler(cfg config.Config, st *store.Store, idp oauth2.Endpoint, log *
 	as.Routes(mux)
 	mux.Handle("/mcp", tools.HTTPHandler(ints, px.Integrations, cr.Load, cfg.PublicURL, log, st, as.Verify, as.ResourceMetadataURL()))
 	draft.Web = &web.Web{Auth: as, Creds: cr, Integrations: ints, UserTools: px.Integrations, Catalog: catalog, AdminEmails: cfg.AdminEmails, PublicURL: cfg.PublicURL, Log: log,
-		Proxy: px, Guard: guard, Obsidian: obs}
+		Proxy: px, Guard: guard, Obsidian: obs, Google: gdrive}
 	draft.Web.Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -182,7 +190,7 @@ func buildHandler(cfg config.Config, st *store.Store, idp oauth2.Endpoint, log *
 }
 
 // integrations builds the upstream integrations whose <SYSTEM>_URL is set,
-// and Obsidian when OBSIDIAN_DIR is.
+// Obsidian when OBSIDIAN_DIR is, and Google Drive when a Google OAuth client is.
 func integrations(cfg config.Config, guard *netguard.Guard) ([]tools.Integration, error) {
 	var ints []tools.Integration
 	if u, ok := cfg.Upstreams["jenkins"]; ok {
@@ -215,6 +223,9 @@ func integrations(cfg config.Config, guard *netguard.Guard) ([]tools.Integration
 			return nil, fmt.Errorf("OBSIDIAN_DIR: %w", err)
 		}
 		ints = append(ints, obsidian.New(cfg.ObsidianDir, cfg.ObsidianMaxBytes, guard))
+	}
+	if cfg.GoogleClientID != "" {
+		ints = append(ints, google.New(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.PublicURL))
 	}
 	return ints, nil
 }

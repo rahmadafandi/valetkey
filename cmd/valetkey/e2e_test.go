@@ -283,6 +283,7 @@ func TestProxiedToolEndToEnd(t *testing.T) {
 		VaultKey: bytes.Repeat([]byte{1}, 32), SessionKey: []byte(strings.Repeat("s", 32)),
 		AccessTTL: time.Hour, RefreshTTL: time.Hour, SessionTTL: time.Hour, Upstreams: map[string]config.Upstream{},
 		UpstreamAllowHosts: []string{"127.0.0.1"}, CatalogFile: filepath.Join(t.TempDir(), "none.json"),
+		GoogleClientID: "cid.apps.googleusercontent.com", GoogleClientSecret: "gsecret",
 	}
 	h, _, err := buildHandler(cfg, st, oauth2.Endpoint{}, slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -327,6 +328,17 @@ func TestProxiedToolEndToEnd(t *testing.T) {
 
 	if code, page := do("GET", "/tokens", nil); code != 200 || !strings.Contains(page, `value="github__echo"`) {
 		t.Fatalf("token form does not offer github__echo: %d", code)
+	}
+	// Google Drive is on: its own connect page, its tools and its scope field.
+	if code, page := do("GET", "/connect/google", nil); code != 200 || !strings.Contains(page, "Sign in with Google") {
+		t.Fatalf("Google connect page: %d", code)
+	}
+	if _, page := do("GET", "/tokens", nil); !strings.Contains(page, `value="google_drive_read"`) || !strings.Contains(page, `name="scope.google"`) ||
+		!strings.Contains(page, "Google Drive folders and files") {
+		t.Fatal("token form does not offer the Google Drive tools with their scope field")
+	}
+	if _, page := do("GET", "/", nil); !strings.Contains(page, `href="/connect/google"`) {
+		t.Fatal("home does not link to the Google connect page")
 	}
 	code, page := do("POST", "/tokens", url.Values{"name": {"bot"}, "tools": {"github__echo", "db__echo"}, "expiry": {"7"}})
 	m := regexp.MustCompile(`<pre class="key">(vk_[A-Z0-9]+)</pre>`).FindStringSubmatch(page)

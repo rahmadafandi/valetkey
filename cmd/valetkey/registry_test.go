@@ -16,7 +16,8 @@ import (
 
 func nativeIntegrations(t *testing.T) []tools.Integration {
 	t.Helper()
-	cfg := config.Config{Upstreams: map[string]config.Upstream{}, ObsidianDir: t.TempDir(), ObsidianMaxBytes: 1 << 20}
+	cfg := config.Config{Upstreams: map[string]config.Upstream{}, ObsidianDir: t.TempDir(), ObsidianMaxBytes: 1 << 20,
+		GoogleClientID: "cid", GoogleClientSecret: "secret", PublicURL: "https://valetkey.test"}
 	for _, s := range config.Systems {
 		cfg.Upstreams[s] = config.Upstream{URL: "https://" + s + ".example.com"}
 	}
@@ -24,8 +25,8 @@ func nativeIntegrations(t *testing.T) []tools.Integration {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ints) != len(config.Systems)+1 {
-		t.Fatalf("built %d integrations for %d systems and Obsidian", len(ints), len(config.Systems))
+	if len(ints) != len(config.Systems)+2 {
+		t.Fatalf("built %d integrations for %d systems, Obsidian and Google Drive", len(ints), len(config.Systems))
 	}
 	return ints
 }
@@ -33,8 +34,12 @@ func nativeIntegrations(t *testing.T) []tools.Integration {
 // Every integration must be fenceable by a token's scope, destructive tools above all.
 func TestIntegrationsAreScoped(t *testing.T) {
 	for _, in := range nativeIntegrations(t) {
-		if _, ok := in.(tools.Scoper); !ok {
+		sc, ok := in.(tools.Scoper)
+		if !ok {
 			t.Errorf("%s does not implement tools.Scoper", in.System())
+		} else if !slices.Contains(tools.ReservedKeys, sc.ScopeKey()) {
+			// Otherwise a user could name a server of their own after it.
+			t.Errorf("%s: scope key %q is not in tools.ReservedKeys", in.System(), sc.ScopeKey())
 		}
 		for _, tl := range in.Tools() {
 			if tl.Unscoped {
@@ -102,5 +107,30 @@ func TestObsidianOnlyWithDir(t *testing.T) {
 	}
 	if got := names(config.Config{ObsidianDir: t.TempDir(), ObsidianMaxBytes: 1 << 20}); len(got) != 7 || !slices.Contains(got, "obsidian_replace") {
 		t.Fatalf("with OBSIDIAN_DIR: %v", got)
+	}
+}
+
+func TestGoogleOnlyWithClient(t *testing.T) {
+	names := func(cfg config.Config) []string {
+		ints, err := integrations(cfg, &netguard.Guard{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, in := range ints {
+			for _, tl := range in.Tools() {
+				if strings.HasPrefix(tl.Name, "google_") {
+					out = append(out, tl.Name)
+				}
+			}
+		}
+		return out
+	}
+	if got := names(config.Config{}); len(got) != 0 {
+		t.Fatalf("without a Google OAuth client: %v", got)
+	}
+	got := names(config.Config{GoogleClientID: "cid", GoogleClientSecret: "secret", PublicURL: "https://valetkey.test"})
+	if strings.Join(got, ",") != "google_drive_search,google_drive_list,google_drive_read" {
+		t.Fatalf("with a Google OAuth client: %v", got)
 	}
 }
