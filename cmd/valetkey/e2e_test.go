@@ -198,7 +198,63 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("audit log misses token calls: %+v", calls)
 	}
 
-	// 8. Health check.
+	// 8. An agent drafts a token. A token that lists the draft tool may call it;
+	// it gets a link, and the link fills the create form without creating anything.
+	req, _ = http.NewRequest("POST", pub+"/tokens", strings.NewReader(url.Values{
+		"name": {"drafter"}, "tools": {"valetkey_token_draft"}, "expiry": {"7"},
+	}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", pub)
+	req.AddCookie(rec.Result().Cookies()[0])
+	resp, err = noFollow.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if m = regexp.MustCompile(`<pre class="key">(vk_[A-Z0-9]+)</pre>`).FindSubmatch(page); m == nil {
+		t.Fatalf("create drafter token: %d", resp.StatusCode)
+	}
+	drafter, err := mcp.NewClient(&mcp.Implementation{Name: "drafter", Version: "0"}, nil).Connect(ctx,
+		&mcp.StreamableClientTransport{Endpoint: pub + "/mcp", HTTPClient: &http.Client{Transport: bearer(string(m[1]))}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drafter.Close()
+	draft := map[string]any{"name": "pru", "tools": []string{"jenkins_builds"}, "scope": map[string]any{"jenkins": "app"}}
+	res, err = drafter.CallTool(ctx, &mcp.CallToolParams{Name: "valetkey_token_draft", Arguments: draft})
+	if err != nil || res.IsError {
+		t.Fatalf("draft by token: %+v %v", res, err)
+	}
+	text := res.Content[0].(*mcp.TextContent).Text
+	link := text[strings.Index(text, pub+"/tokens?"):]
+	if strings.Contains(text, "vk_") || !strings.HasPrefix(link, pub+"/tokens?") {
+		t.Fatalf("draft answer: %q", text)
+	}
+	req, _ = http.NewRequest("GET", link, nil)
+	req.AddCookie(rec.Result().Cookies()[0])
+	resp, err = noFollow.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for _, want := range []string{`value="pru"`, `value="jenkins_builds" checked`, "Nothing is created until you press Create token"} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("drafted form misses %q", want)
+		}
+	}
+	if strings.Contains(string(page), "<strong>pru</strong>") {
+		t.Error("opening the draft link created the token")
+	}
+	if text, isErr := call("valetkey_token_draft", draft); isErr || !strings.Contains(text, pub+"/tokens?") {
+		t.Errorf("draft by a signed-in client: %q", text)
+	}
+	if text, isErr := call("valetkey_token_draft", map[string]any{"name": "pru", "tools": []string{"rm_rf"}}); !isErr || !strings.Contains(text, "Unknown tool rm_rf.") {
+		t.Errorf("draft naming an unknown tool: %q", text)
+	}
+
+	// 9. Health check.
 	resp, _ = http.Get(pub + "/healthz")
 	resp.Body.Close()
 	if resp.StatusCode != 200 {

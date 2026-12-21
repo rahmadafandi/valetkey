@@ -86,6 +86,19 @@ func inputFromForm(f url.Values) scopeInput {
 	return in
 }
 
+// addTo writes the input as the form fields inputFromForm reads.
+func (in scopeInput) addTo(f url.Values) {
+	for fam, text := range in.Families {
+		f.Set("scope."+fam, text)
+	}
+	for server, rows := range in.Rows {
+		for _, r := range rows {
+			f.Add("arg."+server, r.Arg)
+			f.Add("vals."+server, r.Values)
+		}
+	}
+}
+
 // inputFromStored reads a stored scope back into form fields. A scope that
 // does not read as one shows as empty.
 func inputFromStored(raw []byte) scopeInput {

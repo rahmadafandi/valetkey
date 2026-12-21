@@ -143,6 +143,8 @@ func buildHandler(cfg config.Config, st *store.Store, idp oauth2.Endpoint, log *
 			obs = o
 		}
 	}
+	draft := &web.TokenDraft{}
+	ints = append(ints, draft)
 	catalog, err := web.LoadCatalog(cfg.CatalogFile)
 	if err != nil {
 		return nil, nil, err
@@ -163,8 +165,9 @@ func buildHandler(cfg config.Config, st *store.Store, idp oauth2.Endpoint, log *
 	mux := http.NewServeMux()
 	as.Routes(mux)
 	mux.Handle("/mcp", tools.HTTPHandler(ints, px.Integrations, cr.Load, cfg.PublicURL, log, st, as.Verify, as.ResourceMetadataURL()))
-	(&web.Web{Auth: as, Creds: cr, Integrations: ints, UserTools: px.Integrations, Catalog: catalog, AdminEmails: cfg.AdminEmails, PublicURL: cfg.PublicURL, Log: log,
-		Proxy: px, Guard: guard, Obsidian: obs}).Routes(mux)
+	draft.Web = &web.Web{Auth: as, Creds: cr, Integrations: ints, UserTools: px.Integrations, Catalog: catalog, AdminEmails: cfg.AdminEmails, PublicURL: cfg.PublicURL, Log: log,
+		Proxy: px, Guard: guard, Obsidian: obs}
+	draft.Web.Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
