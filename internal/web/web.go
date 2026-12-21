@@ -89,6 +89,7 @@ type Web struct {
 	Proxy        *proxy.Proxy      // the user's own MCP servers
 	Guard        *netguard.Guard   // checks a server's URL before anything is stored
 	Obsidian     ObsidianConnector // nil when OBSIDIAN_DIR is not set
+	Google       GoogleConnector   // nil when no Google OAuth client is set
 }
 
 func (h *Web) Routes(mux *http.ServeMux) {
@@ -97,6 +98,10 @@ func (h *Web) Routes(mux *http.ServeMux) {
 	// More specific than /connect/{system}: Obsidian connects in two steps.
 	mux.HandleFunc("GET /connect/obsidian", h.obsidianPage)
 	mux.HandleFunc("POST /connect/obsidian", h.obsidianSubmit)
+	// Google connects by signing in, not by a pasted secret.
+	mux.HandleFunc("GET /connect/google", h.googlePage)
+	mux.HandleFunc("POST /connect/google", h.googleSubmit)
+	mux.HandleFunc("GET /connect/google/callback", h.googleCallback)
 	mux.HandleFunc("GET /connect/{system}", h.connectForm)
 	mux.HandleFunc("POST /connect/{system}", h.connectSubmit)
 	mux.HandleFunc("GET /tokens", h.tokens)
