@@ -81,13 +81,23 @@ Limits: one vault per person; a clone over `OBSIDIAN_MAX_MB` (default 200) is re
 
 **Google Drive.** Turned on by `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` together, since nobody pastes a Google secret: each person signs in with Google. The operator makes one OAuth client for the whole instance, in the [Google Cloud console](https://console.cloud.google.com/apis/credentials):
 
-1. In a Google Cloud project, enable the Google Drive API.
-2. Set up the OAuth consent screen. Choose **Internal** when the project belongs to a Google Workspace organization, so only its accounts can sign in and Google asks for no verification. With **External**, Google treats the Drive read scope as restricted: the app stays in testing, limited to the test users you list and with sign-ins that end after seven days, until Google verifies it.
+1. In a Google Cloud project, enable the Google Drive API, and the Google Docs, Google Sheets and Google Slides APIs for the tools that edit those files.
+2. Set up the OAuth consent screen. Choose **Internal** when the project belongs to a Google Workspace organization, so only its accounts can sign in and Google asks for no verification. With **External**, Google treats the Drive scope as restricted: the app stays in testing, limited to the test users you list and with sign-ins that end after seven days, until Google verifies it.
 3. Create an OAuth client of type **Web application** with the redirect URI `<PUBLIC_URL>/connect/google/callback`, and put its ID and secret in the two variables.
 
-On **Google Drive** (`/connect/google`) a person presses **Sign in with Google** and approves read access. valetkey asks for one Google scope, `drive.readonly`, and keeps only the refresh token, encrypted like every other credential; access tokens live in memory. The page then shows which Google account is connected, which need not be the address the person signs in to valetkey with. **Disconnect** also ends the access at Google. Google stops honouring a sign-in that goes unused for six months, or when the person or their admin removes valetkey's access; the tools then answer with a link to sign in again.
+On **Google Drive** (`/connect/google`) a person presses **Sign in with Google** and approves access to their Drive files. valetkey asks for one Google scope, `drive`, which covers reading and changing files, and keeps only the refresh token, encrypted like every other credential; access tokens live in memory. The page then shows which Google account is connected, which need not be the address the person signs in to valetkey with. **Disconnect** also ends the access at Google. Google stops honouring a sign-in that goes unused for six months, or when the person or their admin removes valetkey's access; the tools then answer with a link to sign in again.
 
-The tools are read-only: `google_drive_search` finds files by the words in them, `google_drive_list` shows what is directly in a folder, and `google_drive_read` returns one file as text, a Google Doc as markdown, a Sheet as CSV (the first sheet), Slides as plain text, and text files as they are, up to 10 MB. PDF, Office files and images are not read yet. Files in shared drives are included. A token reaches only the folders and files its `google` scope lists and what is under them; a shortcut counts as the file it points at.
+Four tools only read: `google_drive_search` finds files by the words in them, `google_drive_list` shows what is directly in a folder, `google_drive_read` returns one file as text, a Google Doc as markdown, a Sheet as CSV (the first sheet), Slides as plain text, and text files as they are, up to 10 MB, and `google_sheets_read` lists a Sheet's tabs or returns one tab or range as CSV. PDF, Office files and images are not read yet. Files in shared drives are included.
+
+The rest change things, and a token calls one only when it lists it:
+
+- `google_drive_create` makes a Doc from markdown, a Sheet from CSV, an empty Slides presentation or a folder.
+- `google_drive_move` moves a file or folder, renames it, or both. `google_drive_trash` moves one to the trash, where its owner can restore it for 30 days. No tool shares a file or deletes one for good.
+- `google_docs_append` adds plain text at the end of a Doc. `google_docs_replace` and `google_slides_replace` replace every exact, case-sensitive occurrence of a text and refuse when there is none.
+- `google_sheets_write` overwrites cells from a starting cell, and `google_sheets_append` adds rows after a table. Cells are read the way typing them would be, so `=SUM(A1:A3)` is a formula.
+- `google_slides_add` adds a slide with a title and body at the end of a presentation.
+
+A token reaches only the folders and files its `google` scope lists and what is under them, for writing as for reading; a shortcut counts as the file it points at. A new file must go in a folder within the scope, and a move must end in one. A sign-in from before valetkey asked Google for write access keeps reading, and the writing tools answer with a link to sign in again.
 
 *Vault conventions.* Without embeddings, agents find their way by structure. A frontmatter `description:` line on each note shows in folder listings, and an index note per topic that links to the rest gives agents a place to start.
 
