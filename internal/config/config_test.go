@@ -221,3 +221,23 @@ func TestLoadObsidian(t *testing.T) {
 		}
 	}
 }
+
+func TestGoogleNeedsBothValues(t *testing.T) {
+	for _, only := range []string{"GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"} {
+		m := valid()
+		m[only] = "x"
+		_, err := Load(env(m))
+		if err == nil || !strings.Contains(err.Error(), "GOOGLE_CLIENT_ID") || !strings.Contains(err.Error(), "GOOGLE_CLIENT_SECRET") {
+			t.Errorf("only %s: %v", only, err)
+		}
+	}
+	m := valid()
+	m["GOOGLE_CLIENT_ID"], m["GOOGLE_CLIENT_SECRET"] = " cid.apps ", " sec "
+	c, err := Load(env(m))
+	if err != nil || c.GoogleClientID != "cid.apps" || c.GoogleClientSecret != "sec" {
+		t.Errorf("both set: %+v %v", c, err)
+	}
+	if c, err := Load(env(valid())); err != nil || c.GoogleClientID != "" || c.GoogleClientSecret != "" {
+		t.Errorf("neither set: %v", err)
+	}
+}

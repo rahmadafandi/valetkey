@@ -42,6 +42,8 @@ type Config struct {
 	UpstreamAllowHosts   []string // lowercase; user MCP servers on these hosts skip the public-address check
 	ObsidianDir          string   // holds the Obsidian vault clones; empty turns Obsidian off
 	ObsidianMaxBytes     int64    // the most one vault clone may take
+	GoogleClientID       string   // with GoogleClientSecret, turns Google Drive on
+	GoogleClientSecret   string
 }
 
 func Load(getenv func(string) string) (Config, error) {
@@ -126,6 +128,10 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, errors.New("OBSIDIAN_MAX_MB must be a positive whole number of megabytes")
 	}
 	c.ObsidianMaxBytes = int64(mb) << 20
+	c.GoogleClientID, c.GoogleClientSecret = strings.TrimSpace(getenv("GOOGLE_CLIENT_ID")), strings.TrimSpace(getenv("GOOGLE_CLIENT_SECRET"))
+	if (c.GoogleClientID == "") != (c.GoogleClientSecret == "") {
+		return Config{}, errors.New("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET turn Google Drive on together: set both or neither")
+	}
 	for _, s := range Systems {
 		p := strings.ToUpper(s)
 		if u := strings.TrimRight(strings.TrimSpace(getenv(p+"_URL")), "/"); u != "" {
