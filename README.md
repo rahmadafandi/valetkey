@@ -114,7 +114,7 @@ Add a server with a name, its URL and a login kind:
 - **OAuth.** valetkey signs in to the server the way an MCP client does. It finds the server's authorization server from the `WWW-Authenticate` header of the 401 answer, or from the well-known address, and it needs `S256` in `code_challenge_methods_supported`, so it refuses a server without it. If the server offers dynamic client registration, valetkey registers itself. If not, the page asks for a client ID, and a secret if the client has one, and names the token endpoint's host, the only place the secret is sent. valetkey uses PKCE and sends `resource` with the authorization, token and refresh requests. It requests the scopes the server lists in its protected-resource metadata. To sign in again, use **Sign in again** on the server's page: the old login keeps working until the new one finishes.
 - **None.** For a server that needs no login.
 
-The name starts with a lowercase letter or digit, followed by up to 23 lowercase letters, digits or hyphens. It cannot be a built-in scope key (`argocd`, `bitbucket`, `gitlab`, `jenkins`, `loki`, `metrics`, `notion`). Agents see each tool as `<server>__<tool>`, so a tool `search` on a server named `docs` appears as `docs__search`.
+The name starts with a lowercase letter or digit, followed by up to 23 lowercase letters, digits or hyphens. It cannot be a built-in scope key (`argocd`, `bitbucket`, `gitlab`, `google`, `jenkins`, `loki`, `metrics`, `notion`, `obsidian`). Agents see each tool as `<server>__<tool>`, so a tool `search` on a server named `docs` appears as `docs__search`.
 
 ### Approving tools
 
