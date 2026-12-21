@@ -283,6 +283,12 @@ func TestGoogleDisconnect(t *testing.T) {
 	if googleConnected(e) {
 		t.Error("a failed revoke kept the credentials")
 	}
+	// Nothing stored: nothing was revoked, and the page must not say it was.
+	fg.revoked = nil
+	code, body = e.post(t, "/connect/google", url.Values{"action": {"disconnect"}}, e.url)
+	if code != 200 || len(fg.revoked) != 0 || strings.Contains(body, "no longer accepts") || !strings.Contains(body, "myaccount.google.com/connections") {
+		t.Errorf("disconnect with nothing stored: %d, revoked %d\n%s", code, len(fg.revoked), body)
+	}
 	if code, _ := e.post(t, "/connect/google", url.Values{"action": {"nope"}}, e.url); code != 400 {
 		t.Errorf("unknown action: %d", code)
 	}

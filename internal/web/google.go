@@ -103,8 +103,10 @@ func (h *Web) googleSubmit(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		notice := "Disconnected. Google no longer accepts the sign-in valetkey held."
+		// Without the stored sign-in there was nothing to revoke with.
+		notice := "Nothing is connected here now. If valetkey still shows at " + googleAccess + ", remove it there."
 		if err == nil {
+			notice = "Disconnected. Google no longer accepts the sign-in valetkey held."
 			rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
 			if err := h.Google.Revoke(rctx, c); err != nil {
