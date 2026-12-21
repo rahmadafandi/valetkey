@@ -2,6 +2,7 @@
 package google
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,8 +20,9 @@ import (
 	"github.com/rahmadafandi/valetkey/internal/upstream"
 )
 
-// driveScope is all valetkey asks Google for: read every file the account can open.
-const driveScope = "https://www.googleapis.com/auth/drive.readonly"
+// driveScope is all valetkey asks Google for: read and change every file the
+// account can open. Google has no scope that reads everything but writes only Docs.
+const driveScope = "https://www.googleapis.com/auth/drive"
 
 const (
 	maxMeta       = 8 << 20          // the most a metadata answer may take
@@ -41,8 +43,9 @@ var (
 type Google struct {
 	clientID, clientSecret, publicURL string
 
-	APIBase, AuthURL, TokenURL, RevokeURL string
-	HTTP                                  *http.Client
+	APIBase, UploadBase, DocsBase, SheetsBase, SlidesBase string
+	AuthURL, TokenURL, RevokeURL                          string
+	HTTP                                                  *http.Client
 	// Save stores a user's credentials again, for the day Google answers a
 	// refresh with a new refresh token. May be nil.
 	Save func(ctx context.Context, userID string, c tools.Creds) error
@@ -60,12 +63,16 @@ type accessToken struct {
 func New(clientID, clientSecret, publicURL string) *Google {
 	return &Google{
 		clientID: clientID, clientSecret: clientSecret, publicURL: publicURL,
-		APIBase:   "https://www.googleapis.com/drive/v3",
-		AuthURL:   "https://accounts.google.com/o/oauth2/v2/auth",
-		TokenURL:  "https://oauth2.googleapis.com/token",
-		RevokeURL: "https://oauth2.googleapis.com/revoke",
-		HTTP:      upstream.Client(false),
-		now:       time.Now,
+		APIBase:    "https://www.googleapis.com/drive/v3",
+		UploadBase: "https://www.googleapis.com/upload/drive/v3",
+		DocsBase:   "https://docs.googleapis.com/v1",
+		SheetsBase: "https://sheets.googleapis.com/v4",
+		SlidesBase: "https://slides.googleapis.com/v1",
+		AuthURL:    "https://accounts.google.com/o/oauth2/v2/auth",
+		TokenURL:   "https://oauth2.googleapis.com/token",
+		RevokeURL:  "https://oauth2.googleapis.com/revoke",
+		HTTP:       upstream.Client(false),
+		now:        time.Now,
 
 		searchBudget: 200,
 	}
@@ -252,28 +259,38 @@ func (g *Google) get(ctx context.Context, c tools.Creds, path string, q url.Valu
 }
 
 // getRaw calls Drive and returns at most max bytes of the answer; a larger one
-// is an error. A 401 means the access token died early, so it is replaced once.
+// is an error.
 func (g *Google) getRaw(ctx context.Context, c tools.Creds, path string, q url.Values, max int64) ([]byte, error) {
 	query := url.Values{"supportsAllDrives": {"true"}}
 	for k, v := range q {
 		query[k] = v
 	}
+	return g.call(ctx, c, http.MethodGet, g.APIBase+path+"?"+query.Encode(), path, "", nil, max)
+}
+
+// call sends one request to Google and returns at most max bytes of the
+// answer. path names the request in errors. A 401 means the access token died
+// early, so it is replaced once.
+func (g *Google) call(ctx context.Context, c tools.Creds, method, to, path, contentType string, body []byte, max int64) ([]byte, error) {
 	for attempt := 0; ; attempt++ {
 		tok, err := g.access(ctx, c)
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.APIBase+path+"?"+query.Encode(), nil)
+		req, err := http.NewRequestWithContext(ctx, method, to, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
 		resp, err := g.HTTP.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("google: could not reach Drive for %s", path)
+			return nil, fmt.Errorf("google: could not reach Google for %s", path)
 		}
 		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, max+1))
 		resp.Body.Close()
@@ -287,6 +304,9 @@ func (g *Google) getRaw(ctx context.Context, c tools.Creds, path string, q url.V
 			return nil, fmt.Errorf("google 404 on %s: %w", path, errNotFound)
 		case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode == http.StatusForbidden && rateLimited(raw):
 			return nil, fmt.Errorf("google %d on %s: %w", resp.StatusCode, path, errBusy)
+		case resp.StatusCode == http.StatusForbidden && strings.Contains(apiMessage(raw, tok), "insufficient authentication scopes"):
+			// A sign-in from before valetkey asked Google for this.
+			return nil, fmt.Errorf("google: this Google sign-in does not allow that; sign in again at %s", g.ConnectURL(g.publicURL))
 		case resp.StatusCode == http.StatusForbidden:
 			return nil, fmt.Errorf("google 403 on %s: %w: %s", path, errForbidden, apiMessage(raw, tok))
 		case resp.StatusCode >= 400:

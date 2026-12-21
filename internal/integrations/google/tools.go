@@ -40,7 +40,7 @@ func textBlob(mime string) bool {
 }
 
 func (g *Google) Tools() []tools.Tool {
-	return []tools.Tool{
+	read := []tools.Tool{
 		{
 			Name: "google_drive_search",
 			Description: "Search Google Drive by the words in files (read-only). Each result gives the file's name, type, " +
@@ -71,7 +71,18 @@ func (g *Google) Tools() []tools.Tool {
 			Timeout: 60 * time.Second,
 			Run:     g.read,
 		},
+		{
+			Name: "google_sheets_read",
+			Description: "Read a Google Sheet by tab or range (read-only). Without range it lists the tabs and their sizes; " +
+				"with one it returns those cells as CSV, as the sheet displays them.",
+			Schema: tools.Object(map[string]any{
+				"file":  tools.Str("Google Sheet ID or link"),
+				"range": tools.Str(`a tab name or A1 range, such as "Costs" or "Costs!A1:D20"`),
+			}, "file"),
+			Run: g.sheetsRead,
+		},
 	}
+	return append(read, g.writeTools()...)
 }
 
 // line is one file as the tools show it.

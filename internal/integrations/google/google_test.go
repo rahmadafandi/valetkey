@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,11 +34,13 @@ type fake struct {
 	drive              http.HandlerFunc  // handles /drive/ once the bearer token is checked
 	endless            bool              // every files.list page says there is another
 	calls              map[string]int    // Drive requests by path
+	write              http.HandlerFunc  // handles every request but a Drive GET, once the bearer token is checked
+	bodies             map[string]string // last such request by path: method, content type, then the body
 	queries            map[string]string // last raw query by path
 }
 
 func newFake(t *testing.T) (*fake, *Google) {
-	f := &fake{calls: map[string]int{}, queries: map[string]string{}}
+	f := &fake{calls: map[string]int{}, queries: map[string]string{}, bodies: map[string]string{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/token":
@@ -64,7 +68,7 @@ func newFake(t *testing.T) (*fake, *Google) {
 			r.ParseForm()
 			f.lastForm = r.PostForm
 			f.revokes.Add(1)
-		case strings.HasPrefix(r.URL.Path, "/drive/"):
+		case strings.HasPrefix(r.URL.Path, "/drive/") && r.Method == http.MethodGet:
 			if r.Header.Get("Authorization") != "Bearer "+accessTok {
 				http.Error(w, `{"error":{"message":"bad token"}}`, http.StatusUnauthorized)
 				return
@@ -81,6 +85,20 @@ func newFake(t *testing.T) (*fake, *Google) {
 				return
 			}
 			http.NotFound(w, r)
+		case slices.Contains([]string{"drive", "upload", "docs", "sheets", "slides"}, strings.Split(r.URL.Path, "/")[1]):
+			if r.Header.Get("Authorization") != "Bearer "+accessTok {
+				http.Error(w, `{"error":{"message":"bad token"}}`, http.StatusUnauthorized)
+				return
+			}
+			body, _ := io.ReadAll(r.Body)
+			f.calls[r.URL.Path]++
+			f.queries[r.URL.Path] = r.URL.RawQuery
+			f.bodies[r.URL.Path] = r.Method + " " + r.Header.Get("Content-Type") + "\n" + string(body)
+			if f.write != nil {
+				f.write(w, r)
+				return
+			}
+			http.NotFound(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -88,6 +106,7 @@ func newFake(t *testing.T) (*fake, *Google) {
 	t.Cleanup(f.Close)
 	g := New("cid", "csecret", "https://valet.example.com")
 	g.APIBase, g.AuthURL, g.TokenURL, g.RevokeURL = f.URL+"/drive", f.URL+"/auth", f.URL+"/token", f.URL+"/revoke"
+	g.UploadBase, g.DocsBase, g.SheetsBase, g.SlidesBase = f.URL+"/upload", f.URL+"/docs", f.URL+"/sheets", f.URL+"/slides"
 	return f, g
 }
 
@@ -101,7 +120,7 @@ func TestSignInURL(t *testing.T) {
 	}
 	q := u.Query()
 	for k, want := range map[string]string{
-		"scope": "https://www.googleapis.com/auth/drive.readonly", "access_type": "offline", "prompt": "consent",
+		"scope": "https://www.googleapis.com/auth/drive", "access_type": "offline", "prompt": "consent",
 		"code_challenge_method": "S256", "redirect_uri": "https://valet.example.com/connect/google/callback",
 		"state": "st", "client_id": "cid", "response_type": "code",
 	} {
