@@ -30,7 +30,7 @@ func (g *GitLab) System() string { return "gitlab" }
 func (g *GitLab) Title() string  { return "GitLab" }
 
 func (g *GitLab) Fields() []tools.Field {
-	return []tools.Field{{Name: "token", Label: "Access token (scope api)", Secret: true}}
+	return []tools.Field{{Name: "token", Label: "Access token", Secret: true}}
 }
 
 func (g *GitLab) Help() []string {
@@ -39,7 +39,11 @@ func (g *GitLab) Help() []string {
 			"pick the role Developer and tick the scope api. Pick Maintainer if only maintainers may merge into the default branch.",
 		"Or a personal access token (acts as you, works for every project you can reach): open your avatar, Edit profile, Access tokens, " +
 			"Add new token, and tick the scope api.",
-		"GitLab has no narrower scope that can open, comment on or merge a merge request, so limit what an agent reaches with the token's scope in valetkey.",
+		"On a GitLab that offers fine-grained personal access tokens you can pick permissions instead of the scope api: choose the projects, " +
+			"then tick Projects, Project: Read; Merge Request: Read, Create and Merge; and Project Planning, Work Item: Create, which is what a comment on a merge request needs.",
+		"A fine-grained token that lacks a permission still connects here. The tool call that needs it fails with a 403 that names the permission, " +
+			"so add that one, generate the token again and connect it here again.",
+		"A token with the scope api reaches every project its owner can, so limit what an agent reaches with the token's scope in valetkey.",
 	}
 }
 
