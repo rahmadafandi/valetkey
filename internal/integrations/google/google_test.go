@@ -30,6 +30,7 @@ type fake struct {
 	codeAnswer         string            // overrides the code exchange answer
 	lastForm           url.Values        // the last form posted to the token endpoint
 	drive              http.HandlerFunc  // handles /drive/ once the bearer token is checked
+	endless            bool              // every files.list page says there is another
 	calls              map[string]int    // Drive requests by path
 	queries            map[string]string // last raw query by path
 }

@@ -185,3 +185,24 @@ func TestSearch(t *testing.T) {
 		t.Errorf("over budget: %q %v", out, err)
 	}
 }
+
+// A scoped search that runs out of pages has not seen everything, and says so.
+func TestSearchSaysWhenItRanOutOfPages(t *testing.T) {
+	f, g := newFake(t)
+	driveTree(f, tree(), map[string]int{})
+	f.endless = true
+	out, err := runTool(t, g, scoped(sharedDrive), "google_drive_search", map[string]any{"query": "termination"})
+	if err != nil || !strings.Contains(out, "search stopped early") || strings.Contains(out, "No files match") {
+		t.Errorf("out of pages: %q %v", out, err)
+	}
+}
+
+// A lookup that fails while results are checked must not name what it looked up.
+func TestSearchErrorNamesNoHiddenFile(t *testing.T) {
+	f, g := newFake(t)
+	driveTree(f, tree(), map[string]int{folderB: 500})
+	_, err := runTool(t, g, scoped(folderA), "google_drive_search", map[string]any{"query": "termination"})
+	if err == nil || strings.Contains(err.Error(), folderB) || strings.Contains(err.Error(), secretDoc) {
+		t.Errorf("search error: %v", err)
+	}
+}

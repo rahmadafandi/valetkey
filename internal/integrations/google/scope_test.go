@@ -133,7 +133,11 @@ func driveTree(f *fake, t map[string]map[string]any, status map[string]int) {
 					return out[i]["name"].(string) < out[j]["name"].(string)
 				})
 			}
-			json.NewEncoder(w).Encode(map[string]any{"files": out})
+			page := map[string]any{"files": out}
+			if f.endless {
+				page["nextPageToken"] = "more"
+			}
+			json.NewEncoder(w).Encode(page)
 			return
 		}
 		id, export := strings.CutSuffix(strings.TrimPrefix(p, "/files/"), "/export")
@@ -169,6 +173,7 @@ func TestFileID(t *testing.T) {
 		"https://docs.google.com/document/d/" + id + "/edit#heading=h.x",
 		"https://docs.google.com/spreadsheets/d/" + id + "/edit?gid=0",
 		"https://docs.google.com/presentation/d/" + id,
+		"https://docs.google.com/document/u/1/d/" + id + "/edit",
 		"https://drive.google.com/drive/folders/" + id + "?resourcekey=x",
 		"https://drive.google.com/drive/u/0/folders/" + id,
 		"https://drive.google.com/open?id=" + id,
@@ -299,5 +304,28 @@ func TestRequire(t *testing.T) {
 	err := g.require(scoped(folderA), creds, "google_drive_read", secretDoc, newWalk(0))
 	if !tools.IsRefusal(err) || !strings.Contains(err.Error(), "outside this token's scope") || strings.Contains(err.Error(), "Payroll") {
 		t.Errorf("outside: %v", err)
+	}
+}
+
+// Drive answers 403 for a rate limit too. That is not "outside the scope".
+func TestRateLimitIsNotOutside(t *testing.T) {
+	f, g := newFake(t)
+	driveTree(f, tree(), map[string]int{})
+	inner := f.drive
+	f.drive = func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/files/"+subFolder) {
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`{"error":{"code":403,"message":"User rate limit exceeded.","errors":[{"reason":"userRateLimitExceeded"}]}}`))
+			return
+		}
+		inner(w, r)
+	}
+	ok, err := g.within(scoped(folderA), creds, docInside, newWalk(0))
+	if ok || err == nil || errors.Is(err, errForbidden) || !strings.Contains(err.Error(), "try again") {
+		t.Errorf("rate-limited parent: %v, %v", ok, err)
+	}
+	err = g.require(scoped(folderA), creds, "google_drive_read", docInside, newWalk(0))
+	if err == nil || tools.IsRefusal(err) {
+		t.Errorf("require under a rate limit: %v", err)
 	}
 }

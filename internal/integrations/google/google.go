@@ -34,6 +34,8 @@ var (
 
 	errNotFound  = errors.New("not found, or you cannot open it in Google Drive")
 	errForbidden = errors.New("Google Drive refused")
+	// errBusy is Drive's rate limit, which it answers with 403 or 429.
+	errBusy = errors.New("Google Drive is limiting requests; try again in a minute")
 )
 
 type Google struct {
@@ -283,6 +285,8 @@ func (g *Google) getRaw(ctx context.Context, c tools.Creds, path string, q url.V
 			return nil, fmt.Errorf("google 401 on %s: %w", path, upstream.ErrUnauthorized)
 		case resp.StatusCode == http.StatusNotFound:
 			return nil, fmt.Errorf("google 404 on %s: %w", path, errNotFound)
+		case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode == http.StatusForbidden && rateLimited(raw):
+			return nil, fmt.Errorf("google %d on %s: %w", resp.StatusCode, path, errBusy)
 		case resp.StatusCode == http.StatusForbidden:
 			return nil, fmt.Errorf("google 403 on %s: %w: %s", path, errForbidden, apiMessage(raw, tok))
 		case resp.StatusCode >= 400:
@@ -294,6 +298,25 @@ func (g *Google) getRaw(ctx context.Context, c tools.Creds, path string, q url.V
 		}
 		return raw, nil
 	}
+}
+
+// rateLimited reports whether a 403 from Drive is a quota answer rather than a
+// refusal of this file.
+func rateLimited(raw []byte) bool {
+	var e struct {
+		Error struct {
+			Errors []struct {
+				Reason string `json:"reason"`
+			} `json:"errors"`
+		} `json:"error"`
+	}
+	json.Unmarshal(raw, &e)
+	for _, x := range e.Error.Errors {
+		if strings.Contains(x.Reason, "ateLimitExceeded") || x.Reason == "quotaExceeded" {
+			return true
+		}
+	}
+	return false
 }
 
 // apiMessage is Drive's own error sentence, without the token should Drive echo it.

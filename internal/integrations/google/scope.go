@@ -24,7 +24,7 @@ var errOverBudget = errors.New("too many lookups to check")
 var (
 	idRe = regexp.MustCompile(`^[A-Za-z0-9_-]{10,}$`)
 	// The places a Drive link carries its file's ID.
-	linkRe = regexp.MustCompile(`/(?:file|document|spreadsheets|presentation|forms)/d/([A-Za-z0-9_-]{10,})|/folders/([A-Za-z0-9_-]{10,})`)
+	linkRe = regexp.MustCompile(`/(?:file|document|spreadsheets|presentation|forms)/(?:u/\d+/)?d/([A-Za-z0-9_-]{10,})|/folders/([A-Za-z0-9_-]{10,})`)
 )
 
 // fileID reads a file or folder as its ID, as a Drive or Docs link, or as the

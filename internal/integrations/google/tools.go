@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rahmadafandi/valetkey/internal/tools"
+	"github.com/rahmadafandi/valetkey/internal/upstream"
 )
 
 const (
@@ -248,7 +249,14 @@ pages:
 				}
 				// A result that cannot be checked is left out, like one outside the scope.
 				if err != nil && !errors.Is(err, errNotFound) && !errors.Is(err, errForbidden) {
-					return "", err
+					if errors.Is(err, upstream.ErrUnauthorized) || ctx.Err() != nil {
+						return "", err
+					}
+					// The error names the file it was about, which may be one this token must not learn of.
+					if errors.Is(err, errBusy) {
+						return "", fmt.Errorf("google_drive_search: %w", errBusy)
+					}
+					return "", errors.New("google_drive_search: Google Drive failed while the results were checked against this token's scope; try again")
 				}
 				if err != nil || !ok {
 					continue
@@ -261,11 +269,14 @@ pages:
 		if res.NextPageToken == "" {
 			break
 		}
+		if page == searchPages-1 {
+			early = true
+		}
 		q.Set("pageToken", res.NextPageToken)
 	}
 	if early {
 		// Says nothing of what was skipped: only that the search is incomplete.
-		lines = append(lines, "search stopped early: too many files to check against this token's scope; search within a folder instead")
+		lines = append(lines, "search stopped early: too many files to check against this token's scope; search within a folder or use more specific words")
 	}
 	if len(lines) == 0 {
 		return "No files match.", nil
