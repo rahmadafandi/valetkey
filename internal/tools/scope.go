@@ -122,6 +122,19 @@ func CallerOf(ctx context.Context) string {
 	return "OAuth session"
 }
 
+type userCtxKey struct{}
+
+// WithUser carries the caller's user id into a tool's Run.
+func WithUser(ctx context.Context, userID string) context.Context {
+	return context.WithValue(ctx, userCtxKey{}, userID)
+}
+
+// UserOf returns the id of the user a tool call is made for, or "".
+func UserOf(ctx context.Context) string {
+	s, _ := ctx.Value(userCtxKey{}).(string)
+	return s
+}
+
 // WithScope hands a tool's Run the parsed scope a token gives its integration.
 func WithScope(ctx context.Context, scope any) context.Context {
 	return context.WithValue(ctx, scopeCtxKey{}, scopeValue{scope})

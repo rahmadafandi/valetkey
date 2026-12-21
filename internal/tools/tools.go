@@ -141,6 +141,7 @@ func handler(in Integration, t Tool, load LoadCreds, publicURL string, log *slog
 			userID = ti.UserID
 			email, _ = ti.Extra["email"].(string)
 		}
+		ctx = WithUser(ctx, userID)
 		r := RestrictionOf(req.Extra.TokenInfo)
 		if r != nil {
 			ctx = WithCaller(ctx, r.Name)
