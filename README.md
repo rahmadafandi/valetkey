@@ -79,6 +79,16 @@ The clone lives in `OBSIDIAN_DIR/<user id>` and is only a cache of the repositor
 
 Limits: one vault per person; a clone over `OBSIDIAN_MAX_MB` (default 200) is refused; a note written by a tool is at most 256 KiB. The clone and its lock are local, so run one valetkey process when Obsidian is on.
 
+**Google Drive.** Turned on by `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` together, since nobody pastes a Google secret: each person signs in with Google. The operator makes one OAuth client for the whole instance, in the [Google Cloud console](https://console.cloud.google.com/apis/credentials):
+
+1. In a Google Cloud project, enable the Google Drive API.
+2. Set up the OAuth consent screen. Choose **Internal** when the project belongs to a Google Workspace organization, so only its accounts can sign in and Google asks for no verification. With **External**, Google treats the Drive read scope as restricted: the app stays in testing, limited to the test users you list and with sign-ins that end after seven days, until Google verifies it.
+3. Create an OAuth client of type **Web application** with the redirect URI `<PUBLIC_URL>/connect/google/callback`, and put its ID and secret in the two variables.
+
+On **Google Drive** (`/connect/google`) a person presses **Sign in with Google** and approves read access. valetkey asks for one Google scope, `drive.readonly`, and keeps only the refresh token, encrypted like every other credential; access tokens live in memory. The page then shows which Google account is connected, which need not be the address the person signs in to valetkey with. **Disconnect** also ends the access at Google. Google stops honouring a sign-in that goes unused for six months, or when the person or their admin removes valetkey's access; the tools then answer with a link to sign in again.
+
+The tools are read-only: `google_drive_search` finds files by the words in them, `google_drive_list` shows what is directly in a folder, and `google_drive_read` returns one file as text, a Google Doc as markdown, a Sheet as CSV (the first sheet), Slides as plain text, and text files as they are, up to 10 MB. PDF, Office files and images are not read yet. Files in shared drives are included. A token reaches only the folders and files its `google` scope lists and what is under them; a shortcut counts as the file it points at.
+
 *Vault conventions.* Without embeddings, agents find their way by structure. A frontmatter `description:` line on each note shows in folder listings, and an index note per topic that links to the rest gives agents a place to start.
 
 **Argo CD.** Each person signs in through Argo CD's own SSO, the way `argocd login --sso` does. The connect page links to Argo CD's login with the CLI's Dex client. The browser lands on `http://localhost:8085/auth/callback?code=…`, which does not load, and the person pastes that address back. The login lasts about a day. An API token that does not expire, such as a project role token, can be pasted instead. A username and password are not accepted.
@@ -183,6 +193,7 @@ The form stores the scope as a JSON object with these keys. Each of your own ser
 | `argocd` | An app name, or a list of them | `"argocd": ["web", "api"]` | the `app` argument is not in the list |
 | `notion` | A page or database ID or link, or a list of them | `"notion": ["https://www.notion.so/acme/Runbooks-1a2b..."]` | the page or database is neither listed nor inside a listed one, which valetkey asks Notion by walking up to 12 parents; search hides results outside it. In dry run a write is not checked, since nothing is sent |
 | `obsidian` | A folder or note path, or a list of them; `"/"` is the whole vault | `"obsidian": ["work/", "shared/index.md"]` | the note or folder is outside every listed one. Search, listings, backlinks and resolved links leave out notes outside the scope |
+| `google` | A Drive folder or file ID or link, or a list of them; `"*"` is the whole Drive | `"google": ["https://drive.google.com/drive/folders/1AbC..."]` | the file or folder is neither listed nor inside a listed one, which valetkey asks Drive by walking up to 20 parents. A shortcut is judged by the file it points at. A file whose parent the account cannot see, such as one shared from someone else's Drive, counts only when listed itself. Search leaves out results outside the scope, and `google_drive_list` on the top of My Drive needs `"*"` |
 | `metrics` | One set of `label="value"` matchers | `"metrics": "{namespace=\"web\"}"` | any series selector in the query lacks one of the matchers, including a bare `sum(up)`, or the query cannot be parsed |
 
 A whole scope for a token that deploys one service looks like this:
@@ -263,6 +274,7 @@ Names and defaults match [.env.example](.env.example).
 | `NOTION_URL`, `NOTION_INSECURE` | no | | Turns Notion on, `true` skips TLS verification |
 | `OBSIDIAN_DIR` | no | | Turns Obsidian on; the directory holding vault clones, for example `/data/obsidian` in the image |
 | `OBSIDIAN_MAX_MB` | no | `200` | The most one vault clone may take |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | | Turn Google Drive on, together; the OAuth client people sign in to Google through, with the redirect URI `<PUBLIC_URL>/connect/google/callback` |
 | `UPSTREAM_ALLOW_HOSTS` | no | | Exact host names of MCP servers that may use http and skip the address check, comma-separated |
 
 ## More
