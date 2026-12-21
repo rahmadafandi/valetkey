@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -293,7 +294,25 @@ func (h *Web) tokens(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
 	}
-	h.renderTokens(w, r, u, map[string]any{}, http.StatusOK)
+	form := map[string]any{}
+	// A draft link carries the create form's own fields in its query. It only
+	// fills the form in: creating still takes the POST, with its Origin check.
+	if q := r.URL.Query(); q.Has("draft") {
+		_, filled, problem, err := h.readTokenForm(r.Context(), u, q)
+		if err != nil {
+			h.fail(w, err)
+			return
+		}
+		form = filled
+		form["Draft"] = true
+		if _, ok := expiries[q.Get("expiry")]; ok {
+			form["Expiry"] = q.Get("expiry")
+		}
+		if problem != "" {
+			form["Error"] = problem
+		}
+	}
+	h.renderTokens(w, r, u, form, http.StatusOK)
 }
 
 // renderTokens shows the user's tokens and the create form; form carries a
@@ -329,7 +348,7 @@ func (h *Web) createToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expiry := r.PostForm.Get("expiry")
-	n, form, problem, err := h.readTokenForm(r, u)
+	n, form, problem, err := h.readTokenForm(r.Context(), u, r.PostForm)
 	form["Expiry"] = expiry
 	if err != nil {
 		h.fail(w, err)
@@ -387,19 +406,19 @@ func (h *Web) scopeForm(w http.ResponseWriter, r *http.Request, u store.User, fo
 
 // readTokenForm reads the fields the create and edit forms share. form echoes
 // them back to the page; problem, when set, says why they cannot be used.
-func (h *Web) readTokenForm(r *http.Request, u store.User) (n auth.NewToken, form map[string]any, problem string, err error) {
-	in := inputFromForm(r.PostForm)
-	n = auth.NewToken{Name: strings.TrimSpace(r.PostForm.Get("name")), Tools: r.PostForm["tools"],
-		MaxWritesPerHour: 20, DryRun: r.PostForm.Get("dry_run") == "on"}
-	form = map[string]any{"Name": n.Name, "ScopeIn": in, "Tools": n.Tools, "DryRun": n.DryRun, "MaxWrites": r.PostForm.Get("max_writes")}
-	if v := strings.TrimSpace(r.PostForm.Get("max_writes")); v != "" {
+func (h *Web) readTokenForm(ctx context.Context, u store.User, f url.Values) (n auth.NewToken, form map[string]any, problem string, err error) {
+	in := inputFromForm(f)
+	n = auth.NewToken{Name: strings.TrimSpace(f.Get("name")), Tools: f["tools"],
+		MaxWritesPerHour: 20, DryRun: f.Get("dry_run") == "on"}
+	form = map[string]any{"Name": n.Name, "ScopeIn": in, "Tools": n.Tools, "DryRun": n.DryRun, "MaxWrites": f.Get("max_writes")}
+	if v := strings.TrimSpace(f.Get("max_writes")); v != "" {
 		m, err := strconv.Atoi(v)
 		if err != nil || m < 0 || m > 1000 {
 			return n, form, "Write limit must be a whole number from 0 (unlimited) to 1000.", nil
 		}
 		n.MaxWritesPerHour = m
 	}
-	native, proxied, err := h.toolRows(r.Context(), u, nil)
+	native, proxied, err := h.toolRows(ctx, u, nil)
 	if err != nil {
 		return n, form, "", err
 	}
@@ -412,7 +431,7 @@ func (h *Web) readTokenForm(r *http.Request, u store.User) (n auth.NewToken, for
 			return n, form, "Unknown tool " + t + ".", nil
 		}
 	}
-	servers, err := h.userServers(r.Context(), u)
+	servers, err := h.userServers(ctx, u)
 	if err != nil {
 		return n, form, "", err
 	}
@@ -534,7 +553,7 @@ func (h *Web) updateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := t.ID
-	n, form, problem, err := h.readTokenForm(r, u)
+	n, form, problem, err := h.readTokenForm(r.Context(), u, r.PostForm)
 	if err != nil {
 		h.fail(w, err)
 		return

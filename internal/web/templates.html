@@ -206,6 +206,7 @@
 <section class="card" aria-labelledby="new-h">
   <h2 id="new-h">Create a token</h2>
   {{if .CopiedFrom}}<p class="hint">Filled in from <strong>{{.CopiedFrom}}</strong>. Check the name, tools and scope, then create. The new token gets its own value; {{.CopiedFrom}} keeps working until you revoke it.</p>{{end}}
+  {{if .Draft}}<p class="hint">Filled in from a link, for example one an agent drafted. Nothing is created until you press Create token, so check the name, tools and scope first.</p>{{end}}
   {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
   <form method="post" action="/tokens">
     <label for="name">Name</label>
