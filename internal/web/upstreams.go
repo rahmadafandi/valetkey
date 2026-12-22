@@ -384,6 +384,7 @@ func (h *Web) approveUpstream(w http.ResponseWriter, r *http.Request) {
 		h.Log.Info("token tools revoked", "user", u.Email, "upstream", up.ID, "revoked", revoke)
 	}
 	h.Log.Info("upstream tools approved", "user", u.Email, "upstream", up.ID, "tools", len(cands))
+	h.Hooks.User(u.ID)
 	http.Redirect(w, r, "/upstreams/"+up.ID, http.StatusSeeOther)
 }
 
@@ -397,6 +398,7 @@ func (h *Web) deleteUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Log.Info("upstream removed", "user", u.Email, "upstream", up.ID, "name", up.Name)
+	h.Hooks.User(u.ID)
 	http.Redirect(w, r, "/upstreams", http.StatusSeeOther)
 }
 
@@ -527,6 +529,9 @@ func (h *Web) renderReview(w http.ResponseWriter, r *http.Request, u store.User,
 		if err := h.Auth.Store.RemoveTools(r.Context(), u.ID, up.ID, diff.Removed); err != nil {
 			h.fail(w, err)
 			return
+		}
+		if len(diff.Removed) > 0 {
+			h.Hooks.User(u.ID)
 		}
 		var removed []string
 		for _, n := range diff.Removed {

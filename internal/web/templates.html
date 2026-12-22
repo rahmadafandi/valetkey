@@ -241,6 +241,7 @@
   </form>
   <p class="muted">Revoking a token does not affect your other clients.</p>
 </section>
+<p class="muted">An agent that keeps its tool list until it restarts will not see a token you edit. <a href="/webhook">Set a webhook</a> to tell the service that runs it.</p>
 {{template "bottom"}}{{end}}
 
 {{define "token_fields"}}
@@ -434,6 +435,51 @@
   <pre>Authorization: Bearer {{.Token}}</pre>
   <p><a href="/tokens">Back to your tokens</a></p>
 </div>
+{{template "bottom"}}{{end}}
+
+{{define "webhook"}}{{template "top" (page "Webhook" .Email "tokens")}}
+<h1>Webhook</h1>
+<p class="lead">Some agents read their tool list once and keep it until they restart. valetkey can tell the service that runs them when a token's tools may have changed, so it reloads that one agent.</p>
+{{if .Secret}}<section class="card" aria-labelledby="secret-h">
+  <h2 id="secret-h">Your signing secret</h2>
+  <p>Copy it now: valetkey shows it only this once. Give it to the service that receives the webhook. Saving the URL again makes a new secret and this one stops working.</p>
+  <pre class="key">{{.Secret}}</pre>
+</section>{{end}}
+<section class="card" aria-labelledby="url-h">
+  <h2 id="url-h">Where to send it</h2>
+  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/webhook">
+    <label for="url">URL</label>
+    <p class="hint" id="url-hint">An https address on the public internet. valetkey does not follow redirects.</p>
+    <input id="url" name="url" type="url" value="{{.URL}}" placeholder="https://agents.example.com/hooks/mcp-tools-changed" autocomplete="off" aria-describedby="url-hint">
+    <div class="actions">
+      <button class="btn primary" type="submit" name="action" value="save"{{if .Saved}} data-confirm="Save and make a new secret? The current secret stops working."{{end}}>{{if .Saved}}Save and make a new secret{{else}}Save{{end}}</button>
+      {{if .Saved}}<button class="btn danger" type="submit" name="action" value="remove" data-confirm="Remove the webhook? Nothing is sent until you set one again.">Remove</button>{{end}}
+    </div>
+  </form>
+</section>
+{{if .Saved}}<section class="card" aria-labelledby="test-h">
+  <h2 id="test-h">Send a test event</h2>
+  {{if .Outcome}}<p class="notice" role="status">{{.Outcome}}</p>{{end}}
+  <p>valetkey shows the status code only, never what the receiver wrote back. An address that is not public is refused here and at every delivery.</p>
+  <form method="post" action="/webhook">
+    <label for="token">Token</label>
+    <p class="hint" id="token-hint">With no token the event names a token nobody has, which shows only that the receiver can be reached. Pick a token the receiver knows to check the secret too.</p>
+    <select id="token" name="token" aria-describedby="token-hint">
+      <option value="">No token</option>
+      {{range .Tokens}}{{if not (expired .ExpiresAt)}}<option value="{{.ID}}">{{.Name}}</option>{{end}}{{end}}
+    </select>
+    <div class="actions"><button class="btn" type="submit" name="action" value="test" data-busy="Sending…">Send a test event</button></div>
+  </form>
+</section>{{end}}
+<section class="card" aria-labelledby="what-h">
+  <h2 id="what-h">What is sent</h2>
+  <p>A <code>POST</code> when you save a token, for that token, and when a tool of one of your MCP servers is approved or removed, for each of your tokens that has not expired. It does not say which tools changed; the receiver reads the list again.</p>
+  <pre>{"token_sha256":"…","event_id":"…","at":"2026-01-02T15:04:05Z"}</pre>
+  <p><code>token_sha256</code> is the SHA-256 of the token, in hex. The token itself and your tools' names are never sent. The header <code>X-Valetkey-Signature</code> is <code>sha256=</code> followed by the HMAC-SHA256 of the body, in hex, keyed with the secret exactly as shown.</p>
+  <p class="muted">When the receiver cannot be reached or answers 429 or 5xx, an event is tried twice more and then dropped. Any other answer that is not 2xx drops it at once. Events waiting when valetkey restarts are lost.</p>
+</section>
+<p><a href="/tokens">Back to your tokens</a></p>
 {{template "bottom"}}{{end}}
 
 {{define "activity"}}{{template "top" (page "Activity" .Email "activity")}}

@@ -33,6 +33,7 @@ import (
 	"github.com/rahmadafandi/valetkey/internal/tools"
 	"github.com/rahmadafandi/valetkey/internal/vault"
 	"github.com/rahmadafandi/valetkey/internal/web"
+	"github.com/rahmadafandi/valetkey/internal/webhook"
 )
 
 func main() {
@@ -174,7 +175,9 @@ func buildHandler(cfg config.Config, st *store.Store, idp oauth2.Endpoint, log *
 	as.Routes(mux)
 	mux.Handle("/mcp", tools.HTTPHandler(ints, px.Integrations, cr.Load, cfg.PublicURL, log, st, as.Verify, as.ResourceMetadataURL()))
 	draft.Web = &web.Web{Auth: as, Creds: cr, Integrations: ints, UserTools: px.Integrations, Catalog: catalog, AdminEmails: cfg.AdminEmails, PublicURL: cfg.PublicURL, Log: log,
-		Proxy: px, Guard: guard, Obsidian: obs, Google: gdrive}
+		Proxy: px, Guard: guard, Obsidian: obs, Google: gdrive,
+		// Its own guard, with no allowed hosts: a webhook is https to a public address.
+		Hooks: &webhook.Notifier{Store: st, Vault: v, Guard: &netguard.Guard{}, Log: log}}
 	draft.Web.Routes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)

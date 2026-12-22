@@ -26,6 +26,7 @@ import (
 	"github.com/rahmadafandi/valetkey/internal/store"
 	"github.com/rahmadafandi/valetkey/internal/tools"
 	"github.com/rahmadafandi/valetkey/internal/ui"
+	"github.com/rahmadafandi/valetkey/internal/webhook"
 )
 
 //go:embed templates.html
@@ -90,6 +91,7 @@ type Web struct {
 	Guard        *netguard.Guard   // checks a server's URL before anything is stored
 	Obsidian     ObsidianConnector // nil when OBSIDIAN_DIR is not set
 	Google       GoogleConnector   // nil when no Google OAuth client is set
+	Hooks        *webhook.Notifier // tells a user's service that a token's tools may have changed
 }
 
 func (h *Web) Routes(mux *http.ServeMux) {
@@ -112,6 +114,8 @@ func (h *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /tokens/{id}/renew", h.renewToken)
 	mux.HandleFunc("GET /tokens/{id}/duplicate", h.duplicateToken)
 	mux.HandleFunc("GET /activity", h.activity)
+	mux.HandleFunc("GET /webhook", h.webhookPage)
+	mux.HandleFunc("POST /webhook", h.webhookSubmit)
 	h.upstreamRoutes(mux)
 }
 
@@ -579,6 +583,7 @@ func (h *Web) updateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Log.Info("personal token edited", "user", u.Email, "id", id, "name", n.Name, "tools", n.Tools)
+	h.Hooks.Token(u.ID, t.Hash)
 	http.Redirect(w, r, "/tokens", http.StatusSeeOther)
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/rahmadafandi/valetkey/internal/store"
 	"github.com/rahmadafandi/valetkey/internal/tools"
 	"github.com/rahmadafandi/valetkey/internal/vault"
+	"github.com/rahmadafandi/valetkey/internal/webhook"
 )
 
 type fakeInt struct{}
@@ -77,7 +78,9 @@ func newEnv(t *testing.T) *env {
 	px := &proxy.Proxy{Store: st, Creds: cr, Guard: guard, PublicURL: pub, Log: slog.New(slog.DiscardHandler)}
 	h := &Web{Auth: as, Creds: cr, Integrations: []tools.Integration{fakeInt{}},
 		Catalog:   []CatalogEntry{{Name: "Example MCP", Description: "Inbox tools", Setup: "npx example-mcp"}},
-		PublicURL: pub, Log: slog.New(slog.DiscardHandler), Proxy: px, Guard: guard, UserTools: px.Integrations}
+		PublicURL: pub, Log: slog.New(slog.DiscardHandler), Proxy: px, Guard: guard, UserTools: px.Integrations,
+		Hooks: &webhook.Notifier{Store: st, Vault: v, Guard: guard, Log: slog.New(slog.DiscardHandler),
+			Wait: 20 * time.Millisecond, Retry: []time.Duration{}}}
 	mux := http.NewServeMux()
 	h.Routes(mux)
 	mux.Handle("/mcp", tools.HTTPHandler([]tools.Integration{fakeInt{}}, px.Integrations, cr.Load, pub, slog.New(slog.DiscardHandler), st, as.Verify, as.ResourceMetadataURL()))
