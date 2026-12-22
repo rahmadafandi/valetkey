@@ -428,3 +428,50 @@ func TestTokenWebhooks(t *testing.T) {
 		t.Errorf("after an edit: %q %v", url, err)
 	}
 }
+
+func TestImages(t *testing.T) {
+	s := OpenTest(t)
+	u, _ := s.UpsertUser(ctx, "rahmad@example.com")
+	png := []byte("\x89PNG\r\n\x1a\n rest")
+
+	id, err := s.CreateImage(ctx, u.ID, time.Minute, 2)
+	if err != nil || len(id) < 20 {
+		t.Fatalf("create: %q %v", id, err)
+	}
+	if _, _, err := s.GetImage(ctx, id); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an image not uploaded yet: %v", err)
+	}
+	if err := s.PutImage(ctx, id, "image/png", png); err != nil {
+		t.Fatal(err)
+	}
+	mime, data, err := s.GetImage(ctx, id)
+	if err != nil || mime != "image/png" || string(data) != string(png) {
+		t.Errorf("get: %q %q %v", mime, data, err)
+	}
+	// An address takes one upload: whoever learns it later cannot swap the picture.
+	if err := s.PutImage(ctx, id, "image/png", []byte("other")); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a second upload: %v", err)
+	}
+	if err := s.PutImage(ctx, "nosuchid", "image/png", png); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an unknown address: %v", err)
+	}
+
+	// A user holds only so many at once, and an ended one stops counting and stops being served.
+	old, err := s.CreateImage(ctx, u.ID, -time.Minute, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutImage(ctx, old, "image/png", png); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an upload to an ended address: %v", err)
+	}
+	if _, err := s.CreateImage(ctx, u.ID, time.Minute, 2); err != nil {
+		t.Fatalf("the ended one still counted: %v", err)
+	}
+	if _, err := s.CreateImage(ctx, u.ID, time.Minute, 2); !errors.Is(err, ErrTooMany) {
+		t.Errorf("a third live address: %v", err)
+	}
+	other, _ := s.UpsertUser(ctx, "bob@example.com")
+	if _, err := s.CreateImage(ctx, other.ID, time.Minute, 2); err != nil {
+		t.Errorf("another user's count: %v", err)
+	}
+}
