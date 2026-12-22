@@ -212,6 +212,20 @@ func (g *Google) writeTools() []tools.Tool {
 			}, "file", "action", "slide"),
 			Run: g.slidesArrange,
 		},
+		{
+			Name: "google_batch_update",
+			Description: "Send batchUpdate requests to a Google Doc, Sheet or Slides presentation, for a change no other tool here makes: text and " +
+				"paragraph formatting, lists, link targets, renaming a sheet tab, and the like. MUTATING, and nothing checks the requests but Google: " +
+				"prefer the narrower tools when one fits. requests is the list the Docs, Sheets or Slides API takes, as that API documents it; " +
+				"read positions and object IDs with google_structure_read first. In a Doc with tabs, name the tabId in every location and range. " +
+				"Requests that reach another file or source, or change who may edit, are refused. Answers with the API's replies.",
+			Schema: tools.Object(map[string]any{
+				"file":     file("Google Doc, Sheet or Slides"),
+				"requests": map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "the requests, in the order to apply them; all take effect or none"},
+			}, "file", "requests"),
+			Timeout: 60 * time.Second,
+			Run:     g.batchUpdate,
+		},
 	}
 	for i := range all {
 		all[i].Destructive = true

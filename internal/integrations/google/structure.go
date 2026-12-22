@@ -15,6 +15,102 @@ import (
 // maxRows is the most rows one google_sheets_rows call inserts or deletes.
 const maxRows = 1000
 
+// maxStructure is the most raw structure google_structure_read hands on; more than this floods the caller.
+const maxStructure = 256 << 10
+
+// closed are the batchUpdate requests no token sends, by a word in their name: they read or link another file or
+// source, or change who may edit, and a file's scope covers none of that.
+var closed = []string{"SheetsChart", "DataSource", "ProtectedRange"}
+
+// editor is where a file's own API lives: its base and the name it gives its files.
+func (g *Google) editor(tool string, m meta) (string, error) {
+	switch m.MimeType {
+	case mimeDoc:
+		return g.DocsBase + "/documents/" + url.PathEscape(m.ID), nil
+	case mimeSheet:
+		return g.SheetsBase + "/spreadsheets/" + url.PathEscape(m.ID), nil
+	case mimeSlides:
+		return g.SlidesBase + "/presentations/" + url.PathEscape(m.ID), nil
+	}
+	return "", fmt.Errorf("%s: %s is a %s, not a Google Doc, Sheet or Slides presentation", tool, m.Name, kindOf(m.MimeType))
+}
+
+func (g *Google) structureRead(ctx context.Context, c tools.Creds, raw json.RawMessage) (string, error) {
+	const tool = "google_structure_read"
+	var a struct{ File, Fields string }
+	if err := tools.Args(raw, &a); err != nil {
+		return "", err
+	}
+	m, err := g.item(ctx, c, tool, a.File, "")
+	if err != nil {
+		return "", err
+	}
+	base, err := g.editor(tool, m)
+	if err != nil {
+		return "", err
+	}
+	q := url.Values{}
+	if m.MimeType == mimeDoc {
+		q.Set("includeTabsContent", "true")
+	}
+	if a.Fields != "" {
+		q.Set("fields", a.Fields)
+	}
+	var out json.RawMessage
+	if err := g.send(ctx, c, http.MethodGet, base+"?"+q.Encode(), nil, &out); err != nil {
+		return "", err
+	}
+	if len(out) > maxStructure {
+		return "", fmt.Errorf("%s: the structure of %s is %d KiB, more than the %d KiB one call returns; give fields to read a part of it", tool, m.Name, len(out)>>10, maxStructure>>10)
+	}
+	return line(m) + "\n\n" + string(out), nil
+}
+
+func (g *Google) batchUpdate(ctx context.Context, c tools.Creds, raw json.RawMessage) (string, error) {
+	const tool = "google_batch_update"
+	var a struct {
+		File     string
+		Requests []map[string]json.RawMessage
+	}
+	if err := tools.Args(raw, &a); err != nil {
+		return "", err
+	}
+	switch {
+	case len(a.Requests) == 0:
+		return "", errors.New(tool + ": requests needs at least one request")
+	case len(raw) > maxWrite:
+		return "", fmt.Errorf("%s: the requests are larger than %d MiB", tool, maxWrite>>20)
+	}
+	for i, r := range a.Requests {
+		if len(r) == 0 {
+			return "", fmt.Errorf("%s: request %d names no change", tool, i+1)
+		}
+		for name := range r {
+			for _, word := range closed {
+				if strings.Contains(strings.ToLower(name), strings.ToLower(word)) {
+					return "", tools.Refuse("%s: %s is not sent: it reaches beyond this file or changes who may edit it", tool, name)
+				}
+			}
+		}
+	}
+	m, err := g.item(ctx, c, tool, a.File, "")
+	if err != nil {
+		return "", err
+	}
+	base, err := g.editor(tool, m)
+	if err != nil {
+		return "", err
+	}
+	var out json.RawMessage
+	if err := g.send(ctx, c, http.MethodPost, base+":batchUpdate", map[string]any{"requests": a.Requests}, &out); err != nil {
+		return "", err
+	}
+	if len(out) > maxStructure {
+		out = json.RawMessage(`"(the replies are too large to show; the change was made)"`)
+	}
+	return fmt.Sprintf("changed %s (id %s) — %s\n\n%s", m.Name, m.ID, m.WebViewLink, out), nil
+}
+
 type slideText struct {
 	TextElements []struct {
 		TextRun struct {

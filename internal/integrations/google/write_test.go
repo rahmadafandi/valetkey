@@ -485,3 +485,77 @@ func TestSheetsRows(t *testing.T) {
 		t.Error("a refused call reached Sheets")
 	}
 }
+
+func TestBatchUpdate(t *testing.T) {
+	const sheetBatch = "/sheets/spreadsheets/" + sheetInside + ":batchUpdate"
+	f, g, ctx := writable(t, `{"replies":[{"addSheet":{"properties":{"sheetId":9}}}]}`)
+	requests := []any{map[string]any{"updateTextStyle": map[string]any{"fields": "bold"}}}
+	for file, path := range map[string]string{docInside: docBatch, slidesID: slidesBatch, sheetInside: sheetBatch} {
+		out, err := runTool(t, g, ctx, "google_batch_update", map[string]any{"file": file, "requests": requests})
+		if err != nil || !strings.Contains(out, `"sheetId":9`) {
+			t.Errorf("%s: %q %v", path, out, err)
+		}
+		// The requests go on as they came, wrapped in nothing but the list.
+		has(t, path, f.bodies[path], "POST application/json", `{"requests":[{"updateTextStyle":{"fields":"bold"}}]}`)
+	}
+
+	f.calls = map[string]int{}
+	for name, args := range map[string]map[string]any{
+		// Each of these reads or links another file or source, or changes who may edit, which a file's scope does not cover.
+		"a chart from another sheet": {"file": slidesID, "requests": []any{map[string]any{"createSheetsChart": map[string]any{}}}},
+		"a chart refresh":            {"file": slidesID, "requests": []any{map[string]any{"refreshSheetsChart": map[string]any{}}}},
+		"an outside data source":     {"file": sheetInside, "requests": []any{map[string]any{"addDataSource": map[string]any{}}}},
+		"a protected range":          {"file": sheetInside, "requests": []any{map[string]any{"addProtectedRange": map[string]any{}}}},
+		"one bad request of two":     {"file": sheetInside, "requests": []any{requests[0], map[string]any{"updateProtectedRange": map[string]any{}}}},
+	} {
+		if _, err := runTool(t, g, ctx, "google_batch_update", args); !tools.IsRefusal(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, args := range map[string]map[string]any{
+		"no requests":            {"file": docInside, "requests": []any{}},
+		"a request with no name": {"file": docInside, "requests": []any{map[string]any{}}},
+		"a file with no API":     {"file": textInside, "requests": requests},
+	} {
+		if _, err := runTool(t, g, ctx, "google_batch_update", args); err == nil {
+			t.Errorf("%s was sent", name)
+		}
+	}
+	if _, err := runTool(t, g, ctx, "google_batch_update", map[string]any{"file": secretDoc, "requests": requests}); !tools.IsRefusal(err) {
+		t.Errorf("outside: %v", err)
+	}
+	for p, n := range f.calls {
+		if strings.HasSuffix(p, ":batchUpdate") && n > 0 {
+			t.Errorf("a refused call reached %s", p)
+		}
+	}
+}
+
+func TestStructureRead(t *testing.T) {
+	f, g, ctx := writable(t, `{"title":"raw"}`)
+	for file, path := range map[string]string{docInside: "/docs/documents/" + docInside, slidesID: "/slides/presentations/" + slidesID, sheetInside: "/sheets/spreadsheets/" + sheetInside} {
+		out, err := runTool(t, g, ctx, "google_structure_read", map[string]any{"file": file, "fields": "title"})
+		if err != nil || !strings.HasSuffix(out, `{"title":"raw"}`) {
+			t.Errorf("%s: %q %v", path, out, err)
+		}
+		has(t, path, f.queries[path], "fields=title")
+		if f.bodies[path] != "GET \n" {
+			t.Errorf("%s: %q", path, f.bodies[path])
+		}
+	}
+	// Every tab of a Doc is part of its structure.
+	has(t, "a Doc", f.queries["/docs/documents/"+docInside], "includeTabsContent=true")
+
+	f.write = func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"x":"` + strings.Repeat("a", maxStructure) + `"}`))
+	}
+	if _, err := runTool(t, g, ctx, "google_structure_read", map[string]any{"file": docInside}); err == nil || !strings.Contains(err.Error(), "fields") {
+		t.Errorf("an answer too large to hand on: %v", err)
+	}
+	if _, err := runTool(t, g, ctx, "google_structure_read", map[string]any{"file": textInside}); err == nil {
+		t.Error("a file with no API was read")
+	}
+	if _, err := runTool(t, g, ctx, "google_structure_read", map[string]any{"file": secretDoc}); !tools.IsRefusal(err) {
+		t.Errorf("outside: %v", err)
+	}
+}

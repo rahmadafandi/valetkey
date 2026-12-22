@@ -88,6 +88,18 @@ func (g *Google) Tools() []tools.Tool {
 			Schema: tools.Object(map[string]any{"file": tools.Str("Google Slides ID or link")}, "file"),
 			Run:    g.slidesRead,
 		},
+		{
+			Name: "google_structure_read",
+			Description: "Read the raw structure of a Google Doc, Sheet or Slides presentation as the API's JSON (read-only): positions, tab IDs, " +
+				"object IDs and styles, which google_batch_update needs. It is large; give fields, a field mask as the API documents it, to get only " +
+				"the part you need. To read what a file says, use the other read tools.",
+			Schema: tools.Object(map[string]any{
+				"file":   tools.Str("Google Doc, Sheet or Slides ID or link"),
+				"fields": tools.Str(`a field mask, such as "tabs(tabProperties,documentTab(body(content(startIndex,endIndex,paragraph))))" for a Doc or "sheets.properties" for a Sheet`),
+			}, "file"),
+			Timeout: 60 * time.Second,
+			Run:     g.structureRead,
+		},
 	}
 	return append(read, g.writeTools()...)
 }
