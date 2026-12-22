@@ -92,7 +92,7 @@ Four tools only read: `google_drive_search` finds files by the words in them, `g
 The rest change things, and a token calls one only when it lists it:
 
 - `google_drive_create` makes a Doc from markdown, a Sheet from CSV, an empty Slides presentation or a folder.
-- `google_drive_move` moves a file or folder, renames it, or both. `google_drive_trash` moves one to the trash, where its owner can restore it for 30 days. No tool shares a file or deletes one for good.
+- `google_drive_move` moves a file or folder, renames it, or both. `google_drive_copy` copies a file with its formatting, for example a template to fill in; a Word, Excel or PowerPoint file is copied as a Google Doc, Sheet or Slides presentation. `google_drive_trash` moves one to the trash, where its owner can restore it for 30 days. No tool shares a file or deletes one for good.
 - `google_docs_append` adds plain text at the end of a Doc. `google_docs_replace` and `google_slides_replace` replace every exact, case-sensitive occurrence of a text and refuse when there is none.
 - `google_sheets_write` overwrites cells from a starting cell, and `google_sheets_append` adds rows after a table. Cells are read the way typing them would be, so `=SUM(A1:A3)` is a formula.
 - `google_slides_add` adds a slide with a title and body at the end of a presentation.

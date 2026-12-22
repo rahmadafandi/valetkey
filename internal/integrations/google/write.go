@@ -72,6 +72,19 @@ func (g *Google) writeTools() []tools.Tool {
 			Run: g.move,
 		},
 		{
+			Name: "google_drive_copy",
+			Description: "Copy a file, formatting and all, for example a template to fill in afterwards. MUTATING. A Word, Excel or PowerPoint file " +
+				"is copied as a Google Doc, Sheet or Slides presentation, so the editing tools work on the copy. A folder cannot be copied. " +
+				"A token limited to folders needs folder, within its scope.",
+			Schema: tools.Object(map[string]any{
+				"file":   file("file"),
+				"folder": tools.Str("folder ID or link to put the copy in; without it, beside the original"),
+				"name":   tools.Str("the copy's name; without it, Drive names it \"Copy of …\""),
+			}, "file"),
+			Timeout: 60 * time.Second,
+			Run:     g.copy,
+		},
+		{
 			Name:        "google_drive_trash",
 			Description: "Move a file or folder to the trash. MUTATING. A folder takes everything in it along. The owner can restore it from the trash for 30 days.",
 			Schema:      tools.Object(map[string]any{"file": file("file or folder")}, "file"),
@@ -311,6 +324,52 @@ func (g *Google) move(ctx context.Context, c tools.Creds, raw json.RawMessage) (
 		return "", err
 	}
 	return "moved " + line(out), nil
+}
+
+// converted maps an Office file's type to the Google type a copy of it becomes.
+var converted = map[string]string{
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   mimeDoc,
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         mimeSheet,
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": mimeSlides,
+}
+
+func (g *Google) copy(ctx context.Context, c tools.Creds, raw json.RawMessage) (string, error) {
+	const tool = "google_drive_copy"
+	var a struct{ File, Folder, Name string }
+	if err := tools.Args(raw, &a); err != nil {
+		return "", err
+	}
+	m, err := g.item(ctx, c, tool, a.File, "")
+	if err != nil {
+		return "", err
+	}
+	if m.MimeType == mimeFolder {
+		return "", fmt.Errorf("%s: %s is a folder, and Drive cannot copy a folder", tool, m.Name)
+	}
+	file := map[string]any{}
+	if name := strings.TrimSpace(a.Name); name != "" {
+		file["name"] = name
+	}
+	if to, ok := converted[m.MimeType]; ok {
+		file["mimeType"] = to
+	}
+	if a.Folder != "" {
+		parent, err := g.item(ctx, c, tool, a.Folder, mimeFolder)
+		if err != nil {
+			return "", err
+		}
+		file["parents"] = []string{parent.ID}
+	} else if s, limited := tools.ScopeOf(ctx); limited {
+		if allowed, _ := s.([]string); !slices.Contains(allowed, wholeDrive) {
+			return "", tools.Refuse("%s: this token reaches only the folders its scope lists; name one of them, or a folder under one, as folder", tool)
+		}
+	}
+	q := url.Values{"supportsAllDrives": {"true"}, "fields": {metaFields}}
+	var out meta
+	if err := g.send(ctx, c, http.MethodPost, g.APIBase+"/files/"+url.PathEscape(m.ID)+"/copy?"+q.Encode(), file, &out); err != nil {
+		return "", err
+	}
+	return "copied to " + line(out), nil
 }
 
 func (g *Google) trash(ctx context.Context, c tools.Creds, raw json.RawMessage) (string, error) {

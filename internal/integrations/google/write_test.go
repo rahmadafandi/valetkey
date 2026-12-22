@@ -285,3 +285,67 @@ func TestWriteWithAReadOnlySignIn(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestCopy(t *testing.T) {
+	const deck = "deckpptx000000000000000000000000000000000001"
+	f, g := newFake(t)
+	tr := tree()
+	tr[deck] = map[string]any{"id": deck, "name": "Kick Off.pptx", "parents": []string{folderA},
+		"mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}
+	driveTree(f, tr, map[string]int{})
+	f.write = func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"id":"newcopy0000000000000000000000000000000000001","name":"Blueprint Skin","mimeType":"` + mimeDoc + `"}`))
+	}
+	ctx := scoped(folderA)
+	path := "/drive/files/" + docInside + "/copy"
+
+	out, err := runTool(t, g, ctx, "google_drive_copy", map[string]any{"file": docInside, "folder": subFolder, "name": " Blueprint Skin "})
+	if err != nil || !strings.HasPrefix(out, "copied to Blueprint Skin — ") {
+		t.Errorf("copy: %q %v", out, err)
+	}
+	has(t, "copy", f.bodies[path], "POST application/json", `"name":"Blueprint Skin"`, `"parents":["`+subFolder+`"]`)
+	has(t, "copy query", f.queries[path], "supportsAllDrives=true")
+	if strings.Contains(f.bodies[path], "mimeType") {
+		t.Errorf("a Google file was asked to change type: %s", f.bodies[path])
+	}
+
+	// An Office file is copied as the Google type the editing tools work on.
+	if _, err := runTool(t, g, ctx, "google_drive_copy", map[string]any{"file": deck, "folder": folderA}); err != nil {
+		t.Errorf("copy a pptx: %v", err)
+	}
+	has(t, "pptx copy", f.bodies["/drive/files/"+deck+"/copy"], `"mimeType":"`+mimeSlides+`"`)
+	if strings.Contains(f.bodies["/drive/files/"+deck+"/copy"], `"name"`) {
+		t.Error("a copy without a name sent one")
+	}
+
+	// A token for the whole Drive may leave the folder out; Drive then keeps the copy beside the original.
+	if _, err := runTool(t, g, scoped(wholeDrive), "google_drive_copy", map[string]any{"file": docInside}); err != nil {
+		t.Errorf("copy beside the original: %v", err)
+	}
+	if strings.Contains(f.bodies[path], "parents") {
+		t.Errorf("no folder was given, but one was sent: %s", f.bodies[path])
+	}
+
+	f.calls = map[string]int{}
+	for name, args := range map[string]map[string]any{
+		"a file from outside":    {"file": secretDoc, "folder": folderA},
+		"to a folder outside":    {"file": docInside, "folder": folderB},
+		"through a shortcut out": {"file": linkOut, "folder": folderA},
+		"without a folder":       {"file": docInside},
+	} {
+		if _, err := runTool(t, g, ctx, "google_drive_copy", args); !tools.IsRefusal(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := runTool(t, g, ctx, "google_drive_copy", map[string]any{"file": subFolder, "folder": folderA}); err == nil || tools.IsRefusal(err) {
+		t.Errorf("copying a folder: %v", err)
+	}
+	if _, err := runTool(t, g, ctx, "google_drive_copy", map[string]any{"file": docInside, "folder": sheetInside}); err == nil {
+		t.Error("copied into a file")
+	}
+	for p, n := range f.calls {
+		if strings.HasSuffix(p, "/copy") && n > 0 {
+			t.Errorf("a refused call reached %s", p)
+		}
+	}
+}
