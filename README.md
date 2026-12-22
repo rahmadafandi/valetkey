@@ -190,6 +190,24 @@ The tool `valetkey_token_draft` lets an agent prepare a token for you. It takes 
 
 The page marks a form that was filled in by a link. Read it before you create: an agent that was misled can draft a token wider than the task needs. A personal access token can call the tool only when it lists it, and the tool needs no scope.
 
+### Telling an agent's runtime that a token changed
+
+Some agent runtimes read an MCP server's tool list once and keep it until they restart, so an agent does not see tools you tick on its token later. **Webhook** (`/webhook`, linked from `/tokens`) takes the URL of the service that runs your agents. valetkey then sends it a request when a token's tools may have changed, and that service reloads the one agent that uses the token:
+
+```
+POST <your URL>
+Content-Type: application/json
+X-Valetkey-Signature: sha256=<hex HMAC-SHA256 of the body>
+
+{"token_sha256":"<hex SHA-256 of the token>","event_id":"...","at":"2026-01-02T15:04:05Z"}
+```
+
+- Sent when you save a token, for that token, and when a tool of one of your own MCP servers is approved or removed, for each of your tokens that has not expired. Connecting or disconnecting an integration sends nothing, because it does not change the list. valetkey does not check that the list really changed, and does not say what changed: the receiver calls `tools/list` again.
+- Saving the URL shows a signing secret once (`whsec_...`). The HMAC key is that string exactly as shown. Saving again makes a new secret. Check `at` against your clock to refuse replays.
+- The receiver finds the token by hashing the bearer tokens it holds. The token and the names of your tools are never sent.
+- The URL must be https on the public internet, and redirects are not followed. An attempt times out after 10 seconds; a network error, `429` or `5xx` is tried again after 5 and 30 seconds and then dropped. Events for one token within 2 seconds become one. Events waiting when valetkey restarts are lost, so keep a manual reload.
+- **Send a test event** shows the receiver's status code and nothing else. With no token picked it names a token nobody has, which shows only that the receiver can be reached.
+
 ### Scope keys
 
 The form stores the scope as a JSON object with these keys. Each of your own servers that you limit adds a key with its name, holding an object of argument to allowed values, such as `"metabase": {"database_id": ["5", "7"]}`.
