@@ -215,7 +215,7 @@
       <span class="what"><strong>{{.Name}}</strong><br><span class="meta" title="Dates and times are UTC">{{len .Tools}} tool{{if ne (len .Tools) 1}}s{{end}} · created {{.CreatedAt.UTC.Format "2006-01-02"}}
       · {{if .LastUsedAt}}last used {{.LastUsedAt.UTC.Format "2006-01-02 15:04"}} UTC{{else}}never used{{end}}
       · {{if expired .ExpiresAt}}<strong class="error">expired {{.ExpiresAt.UTC.Format "2006-01-02"}}</strong>{{else if .ExpiresAt}}expires {{.ExpiresAt.UTC.Format "2006-01-02"}}{{$d := daysLeft .ExpiresAt}}{{if ge $d 0}} <strong class="error">({{if eq $d 0}}in less than a day{{else if eq $d 1}}in 1 day{{else}}in {{$d}} days{{end}}, renew it under Edit)</strong>{{end}}{{else}}no expiry{{end}}
-      · {{if .DryRun}}dry run · {{end}}{{if .MaxWritesPerHour}}{{.MaxWritesPerHour}} writes/hour{{else}}no write limit{{end}}</span></span>
+      · {{if .DryRun}}dry run · {{end}}{{if .MaxWritesPerHour}}{{.MaxWritesPerHour}} writes/hour{{else}}no write limit{{end}}{{if .WebhookURL}} · webhook set{{end}}</span></span>
       <a class="btn small" href="/tokens/{{.ID}}/edit" aria-label="{{if expired .ExpiresAt}}Renew or edit{{else}}Edit{{end}} {{.Name}}">{{if expired .ExpiresAt}}Renew{{else}}Edit{{end}}</a>
       <a class="btn small" href="/tokens/{{.ID}}/duplicate#new-h" aria-label="Duplicate {{.Name}}">Duplicate</a>
       <form method="post" action="/tokens/{{.ID}}/revoke"><button class="btn small danger" type="submit" data-confirm="Revoke {{.Name}}? Anything using it stops working right away." aria-label="Revoke {{.Name}}">Revoke</button></form>
@@ -241,7 +241,6 @@
   </form>
   <p class="muted">Revoking a token does not affect your other clients.</p>
 </section>
-<p class="muted">An agent that keeps its tool list until it restarts will not see a token you edit. <a href="/webhook">Set a webhook</a> to tell the service that runs it.</p>
 {{template "bottom"}}{{end}}
 
 {{define "token_fields"}}
@@ -301,6 +300,9 @@
     <input id="max_writes" name="max_writes" type="number" min="0" max="1000" value="{{if .MaxWrites}}{{.MaxWrites}}{{else}}20{{end}}" aria-describedby="max-hint">
     <label class="check spaced" for="dry_run"><input id="dry_run" type="checkbox" name="dry_run" {{if .DryRun}}checked{{end}}>
       <span>Dry run: tools that change things only say what they would do</span></label>
+    <label for="webhook_url">Webhook URL</label>
+    <p class="hint" id="webhook-hint">Optional. Some agents read their tools once and keep them until they restart. valetkey sends a signed request here when this token's tools may have changed, so the service that runs the agent can reload it. An https address on the public internet; the token itself is never sent.</p>
+    <input id="webhook_url" name="webhook_url" type="url" value="{{.WebhookURL}}" placeholder="https://agents.example.com/hooks/mcp-tools-changed" autocomplete="off" aria-describedby="webhook-hint">
     <script id="scope-script">
     (() => {
       const lines = t => t.value.split("\n").map(s => s.trim()).filter(Boolean);
@@ -422,7 +424,15 @@
     <div class="actions"><button class="btn primary" type="submit" data-busy="Saving…">Save changes</button> <a href="/tokens">Cancel</a></div>
   </form>
 </section>
-{{template "bottom"}}{{end}}
+{{if or .HasWebhook .Outcome}}<section class="card" aria-labelledby="hook-h">
+  <h2 id="hook-h">Test the webhook</h2>
+  {{if .Outcome}}<p class="notice" role="status">{{.Outcome}}</p>{{end}}
+  <p>Sends one event for this token to the saved URL now. valetkey shows the status code only, never what the receiver wrote back.</p>
+  <form method="post" action="/tokens/{{.ID}}/webhook/test" class="actions">
+    <button class="btn" type="submit" data-busy="Sending…">Send a test event</button>
+  </form>
+</section>
+{{end}}{{template "bottom"}}{{end}}
 
 {{define "token_created"}}{{template "top" (page "Token created" .Email "tokens")}}
 <h1>Your new token</h1>
@@ -433,53 +443,21 @@
   <pre>{{.MCPURL}}</pre>
   <p>with this header:</p>
   <pre>Authorization: Bearer {{.Token}}</pre>
+  {{if .WebhookSecret}}<p>Its webhook is signed with this secret, also shown only now. Give it to the service that receives the webhook:</p>
+  <pre class="key">{{.WebhookSecret}}</pre>{{end}}
+  {{if .WebhookError}}<p class="error" role="alert">The token was created, but its webhook could not be saved. Set the URL again under Edit.</p>{{end}}
   <p><a href="/tokens">Back to your tokens</a></p>
 </div>
 {{template "bottom"}}{{end}}
 
-{{define "webhook"}}{{template "top" (page "Webhook" .Email "tokens")}}
-<h1>Webhook</h1>
-<p class="lead">Some agents read their tool list once and keep it until they restart. valetkey can tell the service that runs them when a token's tools may have changed, so it reloads that one agent.</p>
-{{if .Secret}}<section class="card" aria-labelledby="secret-h">
-  <h2 id="secret-h">Your signing secret</h2>
-  <p>Copy it now: valetkey shows it only this once. Give it to the service that receives the webhook. Saving the URL again makes a new secret and this one stops working.</p>
+{{define "webhook_secret"}}{{template "top" (page "Webhook secret" .Email "tokens")}}
+<h1>Webhook secret for {{.Name}}</h1>
+<p class="lead">Copy it now: valetkey shows it only this once. Give it to the service that receives the webhook.</p>
+<div class="card">
   <pre class="key">{{.Secret}}</pre>
-</section>{{end}}
-<section class="card" aria-labelledby="url-h">
-  <h2 id="url-h">Where to send it</h2>
-  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
-  <form method="post" action="/webhook">
-    <label for="url">URL</label>
-    <p class="hint" id="url-hint">An https address on the public internet. valetkey does not follow redirects.</p>
-    <input id="url" name="url" type="url" value="{{.URL}}" placeholder="https://agents.example.com/hooks/mcp-tools-changed" autocomplete="off" aria-describedby="url-hint">
-    <div class="actions">
-      <button class="btn primary" type="submit" name="action" value="save"{{if .Saved}} data-confirm="Save and make a new secret? The current secret stops working."{{end}}>{{if .Saved}}Save and make a new secret{{else}}Save{{end}}</button>
-      {{if .Saved}}<button class="btn danger" type="submit" name="action" value="remove" data-confirm="Remove the webhook? Nothing is sent until you set one again.">Remove</button>{{end}}
-    </div>
-  </form>
-</section>
-{{if .Saved}}<section class="card" aria-labelledby="test-h">
-  <h2 id="test-h">Send a test event</h2>
-  {{if .Outcome}}<p class="notice" role="status">{{.Outcome}}</p>{{end}}
-  <p>valetkey shows the status code only, never what the receiver wrote back. An address that is not public is refused here and at every delivery.</p>
-  <form method="post" action="/webhook">
-    <label for="token">Token</label>
-    <p class="hint" id="token-hint">With no token the event names a token nobody has, which shows only that the receiver can be reached. Pick a token the receiver knows to check the secret too.</p>
-    <select id="token" name="token" aria-describedby="token-hint">
-      <option value="">No token</option>
-      {{range .Tokens}}{{if not (expired .ExpiresAt)}}<option value="{{.ID}}">{{.Name}}</option>{{end}}{{end}}
-    </select>
-    <div class="actions"><button class="btn" type="submit" name="action" value="test" data-busy="Sending…">Send a test event</button></div>
-  </form>
-</section>{{end}}
-<section class="card" aria-labelledby="what-h">
-  <h2 id="what-h">What is sent</h2>
-  <p>A <code>POST</code> when you save a token, for that token, and when a tool of one of your MCP servers is approved or removed, for each of your tokens that has not expired. It does not say which tools changed; the receiver reads the list again.</p>
-  <pre>{"token_sha256":"…","event_id":"…","at":"2026-01-02T15:04:05Z"}</pre>
-  <p><code>token_sha256</code> is the SHA-256 of the token, in hex. The token itself and your tools' names are never sent. The header <code>X-Valetkey-Signature</code> is <code>sha256=</code> followed by the HMAC-SHA256 of the body, in hex, keyed with the secret exactly as shown.</p>
-  <p class="muted">When the receiver cannot be reached or answers 429 or 5xx, an event is tried twice more and then dropped. Any other answer that is not 2xx drops it at once. Events waiting when valetkey restarts are lost.</p>
-</section>
-<p><a href="/tokens">Back to your tokens</a></p>
+  <p>That service checks the header <code>X-Valetkey-Signature</code>: <code>sha256=</code> followed by the HMAC-SHA256 of the request body, in hex, keyed with the secret exactly as shown. Changing the token's webhook URL makes a new secret.</p>
+  <p><a href="/tokens/{{.ID}}/edit">Send a test event</a> · <a href="/tokens">Back to your tokens</a></p>
+</div>
 {{template "bottom"}}{{end}}
 
 {{define "activity"}}{{template "top" (page "Activity" .Email "activity")}}

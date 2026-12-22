@@ -114,8 +114,7 @@ func (h *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /tokens/{id}/renew", h.renewToken)
 	mux.HandleFunc("GET /tokens/{id}/duplicate", h.duplicateToken)
 	mux.HandleFunc("GET /activity", h.activity)
-	mux.HandleFunc("GET /webhook", h.webhookPage)
-	mux.HandleFunc("POST /webhook", h.webhookSubmit)
+	mux.HandleFunc("POST /tokens/{id}/webhook/test", h.testWebhook)
 	h.upstreamRoutes(mux)
 }
 
@@ -369,6 +368,11 @@ func (h *Web) createToken(w http.ResponseWriter, r *http.Request) {
 			problem = "Pick an expiry."
 		}
 	}
+	hook, hookProblem := h.webhookURL(r.PostForm)
+	form["WebhookURL"] = hook
+	if problem == "" {
+		problem = hookProblem
+	}
 	if problem != "" {
 		form["Error"] = problem
 		h.renderTokens(w, r, u, form, http.StatusBadRequest)
@@ -382,8 +386,16 @@ func (h *Web) createToken(w http.ResponseWriter, r *http.Request) {
 	}
 	name := n.Name
 	h.Log.Info("personal token created", "user", u.Email, "name", name, "tools", n.Tools)
+	data := map[string]any{"Name": name, "Token": token, "MCPURL": h.PublicURL + "/mcp", "Email": u.Email}
+	if hook != "" {
+		// The token exists by now and is shown only once, so a failure here must not hide it.
+		if data["WebhookSecret"], err = h.Hooks.Set(r.Context(), u.ID, tokenHash(token), hook); err != nil {
+			h.Log.Error("set the new token's webhook", "user", u.Email, "err", err)
+			data["WebhookError"] = true
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	render(w, http.StatusOK, "token_created", map[string]any{"Name": name, "Token": token, "MCPURL": h.PublicURL + "/mcp", "Email": u.Email})
+	render(w, http.StatusOK, "token_created", data)
 }
 
 func (h *Web) userServers(ctx context.Context, u store.User) ([]tools.Integration, error) {
@@ -477,7 +489,7 @@ func (h *Web) ownToken(w http.ResponseWriter, r *http.Request) (u store.User, t 
 // tokenForm is what the create and edit forms show for an existing token.
 func tokenForm(t store.PersonalToken) map[string]any {
 	return map[string]any{"Name": t.Name, "ScopeIn": inputFromStored(t.Scope), "Tools": t.Tools,
-		"DryRun": t.DryRun, "MaxWrites": strconv.Itoa(t.MaxWritesPerHour)}
+		"DryRun": t.DryRun, "MaxWrites": strconv.Itoa(t.MaxWritesPerHour), "WebhookURL": t.WebhookURL}
 }
 
 func (h *Web) editToken(w http.ResponseWriter, r *http.Request) {
@@ -505,7 +517,7 @@ func (h *Web) renderEdit(w http.ResponseWriter, r *http.Request, u store.User, t
 	if !h.scopeForm(w, r, u, form) {
 		return
 	}
-	form["ID"], form["Email"], form["ExpiresAt"] = t.ID, u.Email, t.ExpiresAt
+	form["ID"], form["Email"], form["ExpiresAt"], form["HasWebhook"] = t.ID, u.Email, t.ExpiresAt, t.WebhookURL != ""
 	if form["Expiry"] == nil {
 		form["Expiry"] = "30"
 	}
@@ -567,6 +579,11 @@ func (h *Web) updateToken(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
+	hook, hookProblem := h.webhookURL(r.PostForm)
+	form["WebhookURL"] = hook
+	if problem == "" {
+		problem = hookProblem
+	}
 	if problem == "" {
 		err = h.Auth.UpdatePersonalToken(r.Context(), u.ID, id, n)
 		if errors.Is(err, store.ErrNotFound) {
@@ -583,7 +600,25 @@ func (h *Web) updateToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Log.Info("personal token edited", "user", u.Email, "id", id, "name", n.Name, "tools", n.Tools)
+	// A changed URL gets a new secret, shown once; the same URL keeps its secret.
+	var secret string
+	switch {
+	case hook == t.WebhookURL:
+	case hook == "":
+		err = h.Hooks.Clear(r.Context(), u.ID, t.Hash)
+	default:
+		secret, err = h.Hooks.Set(r.Context(), u.ID, t.Hash, hook)
+	}
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
 	h.Hooks.Token(u.ID, t.Hash)
+	if secret != "" {
+		w.Header().Set("Cache-Control", "no-store")
+		render(w, http.StatusOK, "webhook_secret", map[string]any{"Email": u.Email, "Name": n.Name, "ID": id, "Secret": secret})
+		return
+	}
 	http.Redirect(w, r, "/tokens", http.StatusSeeOther)
 }
 

@@ -72,128 +72,171 @@ func digest(token string) string {
 
 var secretRE = regexp.MustCompile(`whsec_[A-Z0-9]+`)
 
-func TestWebhookPage(t *testing.T) {
-	e := newEnv(t)
-	f := newHookFake(t)
-	if code, _ := e.get(t, "/webhook", false); code != http.StatusFound {
-		t.Errorf("signed out: %d", code)
-	}
-	if code, body := e.get(t, "/webhook", true); code != 200 || !strings.Contains(body, `name="url"`) || strings.Contains(body, `value="test"`) {
-		t.Errorf("empty page: %d", code)
-	}
-	if _, body := e.get(t, "/tokens", true); !strings.Contains(body, `href="/webhook"`) {
-		t.Error("the tokens page does not link to the webhook page")
-	}
-	save := url.Values{"action": {"save"}, "url": {f.URL + "/hooks/x"}}
-	if code, _ := e.post(t, "/webhook", save, "https://evil.example"); code != http.StatusForbidden {
-		t.Errorf("foreign Origin: %d", code)
-	}
-	for _, bad := range []string{"", "ftp://example.com/x", "http://example.com/x", "https://u:p@example.com/x"} {
-		if code, body := e.post(t, "/webhook", url.Values{"action": {"save"}, "url": {bad}}, e.url); code != 400 || !strings.Contains(body, `class="error" role="alert"`) {
-			t.Errorf("save %q: %d", bad, code)
+// editForm is a valid edit of a token, with the webhook URL given.
+func editForm(name, hook string) url.Values {
+	return url.Values{"name": {name}, "tools": {"loki_query"}, "scope.fake": {"x"}, "webhook_url": {hook}}
+}
+
+func (e *env) tokenID(t *testing.T, name string) string {
+	t.Helper()
+	list, _ := e.as.Store.ListPersonalTokens(context.Background(), e.user.ID)
+	for _, p := range list {
+		if p.Name == name {
+			return p.ID
 		}
 	}
-	code, body := e.post(t, "/webhook", save, e.url)
-	secret := secretRE.FindString(body)
-	if code != 200 || secret == "" {
-		t.Fatalf("save: %d\n%s", code, body)
+	t.Fatalf("no token %s", name)
+	return ""
+}
+
+var tokenRE = regexp.MustCompile(`vk_[A-Z0-9]+`)
+
+func TestCreatingATokenWithAWebhook(t *testing.T) {
+	e := newEnv(t)
+	f := newHookFake(t)
+	if _, body := e.get(t, "/tokens", true); !strings.Contains(body, `name="webhook_url"`) {
+		t.Error("the create form has no webhook field")
 	}
-	_, page := e.get(t, "/webhook", true)
-	if !strings.Contains(page, f.URL+"/hooks/x") || strings.Contains(page, "whsec_") || !strings.Contains(page, `value="test"`) {
-		t.Errorf("page after save shows the URL but never the secret:\n%s", page)
+	form := url.Values{"name": {"bot"}, "tools": {"loki_query"}, "scope.fake": {"x"}, "expiry": {"30"}}
+	for _, bad := range []string{"ftp://example.com/x", "http://example.com/x", "https://u:p@example.com/x"} {
+		form.Set("webhook_url", bad)
+		if code, body := e.post(t, "/tokens", form, e.url); code != 400 || !strings.Contains(body, `class="error" role="alert"`) || !strings.Contains(body, bad) {
+			t.Errorf("create with %q: %d", bad, code)
+		}
+	}
+	if list, _ := e.as.Store.ListPersonalTokens(context.Background(), e.user.ID); len(list) != 0 {
+		t.Fatalf("a refused form made %d tokens", len(list))
+	}
+	form.Set("webhook_url", " "+f.URL+"/hooks/x ")
+	resp, body := e.do(t, "POST", "/tokens", form, e.cookie)
+	secret, token := secretRE.FindString(body), tokenRE.FindString(body)
+	if resp.StatusCode != 200 || secret == "" || token == "" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("create: %d secret=%q\n%s", resp.StatusCode, secret, body)
+	}
+	id := e.tokenID(t, "bot")
+	_, page := e.get(t, "/tokens/"+id+"/edit", true)
+	if !strings.Contains(page, `value="`+f.URL+`/hooks/x"`) || strings.Contains(page, "whsec_") || !strings.Contains(page, "/tokens/"+id+"/webhook/test") {
+		t.Errorf("the edit page shows the URL and the test form but never the secret:\n%s", page)
+	}
+	if _, list := e.get(t, "/tokens", true); !strings.Contains(list, "webhook set") {
+		t.Error("the token row does not say it has a webhook")
 	}
 
-	code, body = e.post(t, "/webhook", url.Values{"action": {"test"}}, e.url)
+	code, body := e.post(t, "/tokens/"+id+"/webhook/test", nil, e.url)
 	if code != 200 || !strings.Contains(body, "answered 202") || strings.Contains(body, "receiver-private-body") {
 		t.Errorf("test: %d\n%s", code, body)
 	}
-	if d := f.got(t, 1); d[0] != strings.Repeat("0", 64) {
-		t.Errorf("test without a token sent %q", d[0])
+	if d := f.got(t, 1); d[0] != digest(token) {
+		t.Errorf("the test event names %q", d[0])
+	}
+	if code, _ := e.post(t, "/tokens/"+id+"/webhook/test", nil, "https://evil.example"); code != http.StatusForbidden {
+		t.Errorf("test from a foreign Origin: %d", code)
+	}
+	_, bobCookie := e.sessionFor(t, "bob@example.com")
+	if resp, _ := e.do(t, "POST", "/tokens/"+id+"/webhook/test", nil, bobCookie); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("another user tested it: %d", resp.StatusCode)
+	}
+}
+
+func TestEditingATokensWebhook(t *testing.T) {
+	e := newEnv(t)
+	f := newHookFake(t)
+	ctx := context.Background()
+	token, _ := e.as.CreatePersonalToken(ctx, e.user.ID, auth.NewToken{Name: "bot", Tools: []string{"loki_query"}, TTL: time.Hour})
+	e.as.CreatePersonalToken(ctx, e.user.ID, auth.NewToken{Name: "other", Tools: []string{"loki_query"}, TTL: time.Hour})
+	id := e.tokenID(t, "bot")
+	if _, page := e.get(t, "/tokens/"+id+"/edit", true); strings.Contains(page, "/webhook/test") {
+		t.Error("a token without a webhook offers a test")
+	}
+	if code, body := e.post(t, "/tokens/"+id+"/webhook/test", nil, e.url); code != 200 || !strings.Contains(body, "Save a URL first.") {
+		t.Errorf("test without a webhook: %d", code)
+	}
+	if code, body := e.post(t, "/tokens/"+id, editForm("bot", "http://example.com/x"), e.url); code != 400 || !strings.Contains(body, `class="error" role="alert"`) {
+		t.Errorf("a bad URL: %d", code)
 	}
 
-	token, _ := e.as.CreatePersonalToken(context.Background(), e.user.ID, auth.NewToken{Name: "bot", Tools: []string{"loki_query"}, TTL: time.Hour})
-	_, page = e.get(t, "/webhook", true)
-	id := regexp.MustCompile(`<option value="([^"]+)">bot</option>`).FindStringSubmatch(page)
-	if id == nil {
-		t.Fatalf("the test form does not list the token:\n%s", page)
+	// Setting a URL shows the new secret once.
+	resp, body := e.do(t, "POST", "/tokens/"+id, editForm("bot", f.URL), e.cookie)
+	first := secretRE.FindString(body)
+	if resp.StatusCode != 200 || first == "" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("set: %d\n%s", resp.StatusCode, body)
 	}
-	f.mu.Lock()
-	f.status = http.StatusUnauthorized
-	f.mu.Unlock()
-	code, body = e.post(t, "/webhook", url.Values{"action": {"test"}, "token": {id[1]}}, e.url)
-	if code != 200 || !strings.Contains(body, "answered 401") {
-		t.Errorf("test with a token: %d\n%s", code, body)
+	if d := f.got(t, 1); len(d) != 1 || d[0] != digest(token) {
+		t.Errorf("saving the token sent %v", d)
 	}
-	if d := f.got(t, 2); d[1] != digest(token) {
-		t.Errorf("test with a token sent %q", d[1])
+	time.Sleep(60 * time.Millisecond) // past the coalescing window
+
+	// Saving with the same URL keeps the secret and shows nothing.
+	if code, body := e.post(t, "/tokens/"+id, editForm("bot2", f.URL), e.url); code != http.StatusSeeOther || strings.Contains(body, "whsec_") {
+		t.Errorf("same URL: %d", code)
 	}
-	if code, _ := e.post(t, "/webhook", url.Values{"action": {"test"}, "token": {"someone-elses"}}, e.url); code != http.StatusNotFound {
-		t.Errorf("test with an unknown token: %d", code)
+	f.got(t, 2)
+	time.Sleep(60 * time.Millisecond)
+
+	// A different URL makes a new secret.
+	_, body = e.do(t, "POST", "/tokens/"+id, editForm("bot2", f.URL+"/moved"), e.cookie)
+	if second := secretRE.FindString(body); second == "" || second == first {
+		t.Errorf("new URL: secret %q after %q", second, first)
+	}
+	f.got(t, 3)
+	time.Sleep(60 * time.Millisecond)
+
+	// A refused edit changes nothing and sends nothing.
+	if code, _ := e.post(t, "/tokens/"+id, url.Values{"name": {"bot2"}, "webhook_url": {""}}, e.url); code != 400 {
+		t.Fatalf("a refused edit: %d", code)
+	}
+	if _, page := e.get(t, "/tokens/"+id+"/edit", true); !strings.Contains(page, f.URL+"/moved") {
+		t.Error("a refused edit removed the webhook")
 	}
 
-	if code, _ := e.post(t, "/webhook", url.Values{"action": {"remove"}}, e.url); code != http.StatusSeeOther {
-		t.Errorf("remove: %d", code)
+	// Clearing the URL removes the webhook: no more events.
+	if code, _ := e.post(t, "/tokens/"+id, editForm("bot2", ""), e.url); code != http.StatusSeeOther {
+		t.Errorf("clear: %d", code)
 	}
-	if _, page := e.get(t, "/webhook", true); strings.Contains(page, f.URL) {
-		t.Error("the URL is still there after remove")
+	if _, page := e.get(t, "/tokens/"+id+"/edit", true); strings.Contains(page, f.URL) {
+		t.Error("the URL is still there after clearing it")
+	}
+	e.post(t, "/tokens/"+e.tokenID(t, "other"), editForm("other", ""), e.url)
+	if d := f.got(t, 3); len(d) != 3 {
+		t.Errorf("events after the webhook was cleared: %v", d)
 	}
 }
 
 func TestWebhookTestSaysWhyItFailed(t *testing.T) {
 	e := newEnv(t)
+	ctx := context.Background()
+	e.as.CreatePersonalToken(ctx, e.user.ID, auth.NewToken{Name: "bot", Tools: []string{"loki_query"}, TTL: time.Hour})
+	id := e.tokenID(t, "bot")
 	dead := httptest.NewServer(nil)
 	dead.Close()
-	e.post(t, "/webhook", url.Values{"action": {"save"}, "url": {dead.URL}}, e.url)
-	code, body := e.post(t, "/webhook", url.Values{"action": {"test"}}, e.url)
-	if code != 200 || !strings.Contains(body, "could not be reached") || strings.Contains(body, "127.0.0.1:") && strings.Contains(body, "dial tcp") {
+	e.post(t, "/tokens/"+id, editForm("bot", dead.URL), e.url)
+	code, body := e.post(t, "/tokens/"+id+"/webhook/test", nil, e.url)
+	if code != 200 || !strings.Contains(body, "could not be reached") || strings.Contains(body, "dial tcp") {
 		t.Errorf("dead receiver: %d\n%s", code, body)
 	}
-	e.post(t, "/webhook", url.Values{"action": {"save"}, "url": {"https://hook.internal.example/hook"}}, e.url)
-	if _, body := e.post(t, "/webhook", url.Values{"action": {"test"}}, e.url); !strings.Contains(body, "not on the public internet") {
+	e.post(t, "/tokens/"+id, editForm("bot", "https://hook.internal.example/hook"), e.url)
+	if _, body := e.post(t, "/tokens/"+id+"/webhook/test", nil, e.url); !strings.Contains(body, "not on the public internet") {
 		t.Errorf("private address:\n%s", body)
 	}
 }
 
-func TestSavingATokenSendsItsEvent(t *testing.T) {
-	e := newEnv(t)
-	f := newHookFake(t)
-	ctx := context.Background()
-	e.post(t, "/webhook", url.Values{"action": {"save"}, "url": {f.URL}}, e.url)
-	token, _ := e.as.CreatePersonalToken(ctx, e.user.ID, auth.NewToken{Name: "bot", Tools: []string{"loki_query"}, TTL: time.Hour})
-	e.as.CreatePersonalToken(ctx, e.user.ID, auth.NewToken{Name: "other", Tools: []string{"loki_query"}, TTL: time.Hour})
-	list, _ := e.as.Store.ListPersonalTokens(ctx, e.user.ID)
-	var id string
-	for _, p := range list {
-		if p.Name == "bot" {
-			id = p.ID
-		}
-	}
-	form := url.Values{"name": {"bot"}, "tools": {"loki_query", "jenkins_deploy"}, "scope.fake": {"x"}}
-	if code, body := e.post(t, "/tokens/"+id, form, e.url); code != http.StatusSeeOther {
-		t.Fatalf("edit: %d\n%s", code, body)
-	}
-	if d := f.got(t, 1); len(d) != 1 || d[0] != digest(token) {
-		t.Errorf("events = %v, want only %s", d, digest(token))
-	}
-	if code, _ := e.post(t, "/tokens/"+id, url.Values{"name": {"bot"}}, e.url); code != 400 {
-		t.Fatalf("a refused edit: %d", code)
-	}
-	if d := f.got(t, 1); len(d) != 1 {
-		t.Errorf("a refused edit sent an event: %v", d)
-	}
-}
-
-func TestChangedMCPServerSendsAnEventForEachToken(t *testing.T) {
+func TestChangedMCPServerSendsAnEventForEachTokenWithAWebhook(t *testing.T) {
 	e := newEnv(t)
 	hook := newHookFake(t)
 	ctx := context.Background()
 	other, otherCookie := e.sessionFor(t, "bob@example.com")
-	e.do(t, "POST", "/webhook", url.Values{"action": {"save"}, "url": {hook.URL}}, otherCookie)
 	bobs, _ := e.as.CreatePersonalToken(ctx, other.ID, auth.NewToken{Name: "bobs", Tools: []string{"loki_query"}, TTL: time.Hour})
+	list, _ := e.as.Store.ListPersonalTokens(ctx, other.ID)
+	e.do(t, "POST", "/tokens/"+list[0].ID, editForm("bobs", hook.URL), otherCookie)
+	hook.got(t, 1) // bob's own save
 
-	e.post(t, "/webhook", url.Values{"action": {"save"}, "url": {hook.URL}}, e.url)
 	a, _ := e.as.CreatePersonalToken(ctx, e.user.ID, auth.NewToken{Name: "a", Tools: []string{"loki_query"}, TTL: time.Hour})
 	b, _ := e.as.CreatePersonalToken(ctx, e.user.ID, auth.NewToken{Name: "b", Tools: []string{"loki_query"}, TTL: time.Hour})
+	e.as.CreatePersonalToken(ctx, e.user.ID, auth.NewToken{Name: "plain", Tools: []string{"loki_query"}, TTL: time.Hour})
+	e.post(t, "/tokens/"+e.tokenID(t, "a"), editForm("a", hook.URL), e.url)
+	e.post(t, "/tokens/"+e.tokenID(t, "b"), editForm("b", hook.URL), e.url)
+	hook.got(t, 3)
+	time.Sleep(60 * time.Millisecond)
 	mine := map[string]bool{digest(a): true, digest(b): true}
 	want := func(step string, n int) {
 		t.Helper()
@@ -201,9 +244,9 @@ func TestChangedMCPServerSendsAnEventForEachToken(t *testing.T) {
 		if len(d) != n {
 			t.Fatalf("%s: %d events, want %d: %v", step, len(d), n, d)
 		}
-		for _, x := range d {
+		for _, x := range d[3:] {
 			if !mine[x] || x == digest(bobs) {
-				t.Fatalf("%s: event for a token that is not the owner's: %s", step, x)
+				t.Fatalf("%s: event for a token that is not the owner's or has no webhook: %s", step, x)
 			}
 		}
 	}
@@ -211,26 +254,26 @@ func TestChangedMCPServerSendsAnEventForEachToken(t *testing.T) {
 	f := newMCPFake(t, &mcpFake{})
 	f.set(tool("search", "Finds notes.", true), tool("old", "Going away.", true))
 	id, body := e.addNone(t, "notes", f.URL)
-	want("adding a server sends nothing", 0)
+	want("adding a server sends nothing", 3)
 	e.do(t, "POST", "/upstreams/"+id+"/approve", url.Values{"digest": {digestOf(t, body)}}, e.cookie)
-	want("approve", 2)
-	time.Sleep(60 * time.Millisecond) // past the coalescing window
+	want("approve", 5)
+	time.Sleep(60 * time.Millisecond)
 
 	e.do(t, "POST", "/upstreams/"+id+"/refresh", nil, e.cookie)
-	want("a refresh that removes nothing", 2)
+	want("a refresh that removes nothing", 5)
 	f.set(tool("search", "Finds notes.", true))
 	e.do(t, "POST", "/upstreams/"+id+"/refresh", nil, e.cookie)
-	want("a refresh that removes a tool", 4)
+	want("a refresh that removes a tool", 7)
 	time.Sleep(60 * time.Millisecond)
 
 	e.do(t, "POST", "/upstreams/"+id+"/delete", nil, e.cookie)
-	want("delete", 6)
+	want("delete", 9)
 }
 
-func TestSecretPageIsNotCached(t *testing.T) {
+func TestADraftLinkCannotFillInAWebhook(t *testing.T) {
 	e := newEnv(t)
-	resp, body := e.do(t, "POST", "/webhook", url.Values{"action": {"save"}, "url": {"https://agents.example.com/hook"}}, e.cookie)
-	if resp.StatusCode != 200 || !strings.Contains(body, "whsec_") || resp.Header.Get("Cache-Control") != "no-store" {
-		t.Errorf("%d Cache-Control=%q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	_, body := e.get(t, "/tokens?draft=1&name=bot&tools=loki_query&webhook_url=https://evil.example/hook", true)
+	if !strings.Contains(body, `value="bot"`) || strings.Contains(body, "evil.example") {
+		t.Error("a link filled in the webhook URL")
 	}
 }
