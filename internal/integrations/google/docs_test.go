@@ -23,16 +23,64 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 // docBody is a Doc with two top sections, a sub-section and a table; extraRow adds the row an insert leaves behind.
 func docBody(extraRow bool) string {
+	return `{"revisionId":"rev9","tabs":[{"documentTab":` + docTab(extraRow) + `}]}`
+}
+
+// docTab is docBody's one tab, as Docs returns a tab's content.
+func docTab(extraRow bool) string {
 	rows := `{"startIndex":19,"endIndex":32,"tableCells":[` + docCell(20, "Item") + `,` + docCell(26, "Days") + `]},` +
 		`{"startIndex":32,"endIndex":46,"tableCells":[` + docCell(33, "Engine") + `,` + docCell(41, "3 md") + `]}`
 	if extraRow {
 		rows += `,{"startIndex":46,"endIndex":51,"tableCells":[` + docCell(47, "") + `,` + docCell(49, "") + `]}`
 	}
-	return `{"revisionId":"rev9","body":{"content":[{"endIndex":1,"sectionBreak":{}},` +
+	return `{"body":{"content":[{"endIndex":1,"sectionBreak":{}},` +
 		docPara(1, 7, "HEADING_1", "Scope") + `,` + docPara(7, 18, "NORMAL_TEXT", "Intro text") + `,` +
 		`{"startIndex":18,"endIndex":52,"table":{"tableRows":[` + rows + `]}},` +
 		docPara(52, 60, "HEADING_2", "Details") + `,` + docPara(60, 65, "NORMAL_TEXT", "More") + `,` +
 		docPara(65, 78, "HEADING_1", "Out of Scope") + `,` + docPara(78, 86, "NORMAL_TEXT", "Nothing") + `]}}`
+}
+
+func TestDocsTabs(t *testing.T) {
+	f, g, ctx := writable(t, "")
+	var sent []string
+	f.write = func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Write([]byte(`{"revisionId":"rev9","tabs":[{"tabProperties":{"tabId":"t.0","title":"Notes"},"documentTab":{"body":{"content":[` +
+				docPara(1, 7, "NORMAL_TEXT", "Hello") + `]}},"childTabs":[{"tabProperties":{"tabId":"t.2","title":"Blueprint"},"documentTab":` + docTab(false) + `}]}]}`))
+			return
+		}
+		sent = append(sent, f.bodies[r.URL.Path])
+		w.Write([]byte(`{}`))
+	}
+	for tool, c := range map[string]struct {
+		args map[string]any
+		want string
+	}{
+		"google_docs_delete_section": {map[string]any{"heading": "Details"}, `"range":{"endIndex":65,"startIndex":52,"tabId":"t.2"}`},
+		"google_docs_insert":         {map[string]any{"after": "Intro text", "text": "x"}, `"location":{"index":17,"tabId":"t.2"}`},
+		"google_docs_table_row":      {map[string]any{"find": "Engine", "action": "delete"}, `"tableStartLocation":{"index":18,"tabId":"t.2"}`},
+	} {
+		sent = nil
+		c.args["file"], c.args["tab"] = docInside, "Blueprint"
+		if _, err := runTool(t, g, ctx, tool, c.args); err != nil || len(sent) != 1 {
+			t.Fatalf("%s in a tab: %v %v", tool, err, sent)
+		}
+		has(t, tool, sent[0], c.want)
+	}
+	has(t, "the read", f.queries["/docs/documents/"+docInside], "includeTabsContent=true")
+
+	// Without a tab named, the first one is meant.
+	sent = nil
+	if _, err := runTool(t, g, ctx, "google_docs_insert", map[string]any{"file": docInside, "after": "Hello", "text": "x"}); err != nil || len(sent) != 1 {
+		t.Fatalf("the first tab: %v %v", err, sent)
+	}
+	has(t, "the first tab", sent[0], `"location":{"index":6,"tabId":"t.0"}`, `"range":{"endIndex":8,"startIndex":7,"tabId":"t.0"}`)
+
+	sent = nil
+	if _, err := runTool(t, g, ctx, "google_docs_insert", map[string]any{"file": docInside, "tab": "Budget", "after": "Hello", "text": "x"}); err == nil ||
+		!strings.Contains(err.Error(), "Notes, Blueprint") || len(sent) != 0 {
+		t.Errorf("an unknown tab: %v %v", err, sent)
+	}
 }
 
 // docsFake answers a read with the Doc, the second and later reads with the row an insert added, and keeps every write.

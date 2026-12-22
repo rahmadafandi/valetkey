@@ -113,6 +113,7 @@ func (g *Google) writeTools() []tools.Tool {
 				"a heading or a table cell included; it must single out one paragraph. The text goes in as plain text, in the style given.",
 			Schema: tools.Object(map[string]any{
 				"file":  file("Google Doc"),
+				"tab":   tools.Str(tabHelp),
 				"after": tools.Str("text of the paragraph the new text should follow: all of it, or enough to match only that one"),
 				"text":  tools.Str("plain text to insert; a line break starts a new paragraph"),
 				"style": tools.Str("normal (the default), title, or heading 1 to heading 6; every inserted paragraph gets it"),
@@ -125,6 +126,7 @@ func (g *Google) writeTools() []tools.Tool {
 				"MUTATING. Its sub-sections, tables and images go with it. The Doc's version history can bring it back.",
 			Schema: tools.Object(map[string]any{
 				"file":    file("Google Doc"),
+				"tab":     tools.Str(tabHelp),
 				"heading": tools.Str("the section's heading: all of it, or enough to match only that one"),
 			}, "file", "heading"),
 			Run: g.docsDeleteSection,
@@ -135,6 +137,7 @@ func (g *Google) writeTools() []tools.Tool {
 				"An inserted row keeps the table's layout and takes cells as its text, left to right.",
 			Schema: tools.Object(map[string]any{
 				"file":   file("Google Doc"),
+				"tab":    tools.Str(tabHelp),
 				"find":   tools.Str("text that only the row you mean holds"),
 				"action": tools.Str("insert or delete"),
 				"cells":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "for an insert: the new row's cells, left to right; leave out for an empty row"},

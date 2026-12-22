@@ -45,11 +45,42 @@ type docElement struct {
 	} `json:"table"`
 }
 
+type tabBody struct {
+	Content []docElement `json:"content"`
+}
+
+type tabNode struct {
+	TabProperties struct {
+		TabID string `json:"tabId"`
+		Title string `json:"title"`
+	} `json:"tabProperties"`
+	DocumentTab struct {
+		Body tabBody `json:"body"`
+	} `json:"documentTab"`
+	ChildTabs []tabNode `json:"childTabs"`
+}
+
+// document is one tab of a Doc: its content, and what a change to it must name.
 type document struct {
-	RevisionID string `json:"revisionId"`
-	Body       struct {
-		Content []docElement `json:"content"`
-	} `json:"body"`
+	RevisionID string
+	TabID      string
+	Body       tabBody
+}
+
+// at is a place in the tab, the way a request names one.
+func (d document) at(index int) map[string]any {
+	if d.TabID == "" {
+		return map[string]any{"index": index}
+	}
+	return map[string]any{"index": index, "tabId": d.TabID}
+}
+
+// span is a stretch of the tab, the way a request names one.
+func (d document) span(start, end int) map[string]any {
+	r := d.at(0)
+	delete(r, "index")
+	r["startIndex"], r["endIndex"] = start, end
+	return r
 }
 
 // headingLevels ranks the styles that start a section; a section ends at the next heading of its rank or above.
@@ -59,13 +90,39 @@ var headingLevels = map[string]int{"TITLE": 0, "HEADING_1": 1, "HEADING_2": 2, "
 var docStyles = map[string]string{"": "NORMAL_TEXT", "normal": "NORMAL_TEXT", "title": "TITLE", "heading1": "HEADING_1", "heading2": "HEADING_2",
 	"heading3": "HEADING_3", "heading4": "HEADING_4", "heading5": "HEADING_5", "heading6": "HEADING_6"}
 
-// document reads a Doc's structure: where each paragraph and table sits, and what it says.
-// ponytail: only the first tab, and no table inside a table cell; read those when a Doc needs them.
-func (g *Google) document(ctx context.Context, c tools.Creds, id string) (document, error) {
+// tabHelp describes the tab argument the Docs tools share.
+const tabHelp = "the tab's title, for a Doc with tabs; without it, the first tab"
+
+// document reads one tab of a Doc: where each paragraph and table sits, and what it says. An empty tab means the first.
+// ponytail: tabs nested three deep and a table inside a table cell are not read; widen the field mask when a Doc needs them.
+func (g *Google) document(ctx context.Context, c tools.Creds, tool, id, tab string) (document, error) {
 	const para = "startIndex,endIndex,paragraph(paragraphStyle(namedStyleType),elements(textRun(content)))"
-	fields := "revisionId,body(content(" + para + ",table(tableRows(tableCells(content(" + para + "))))))"
-	var d document
-	return d, g.send(ctx, c, http.MethodGet, g.DocsBase+"/documents/"+url.PathEscape(id)+"?"+url.Values{"fields": {fields}}.Encode(), nil, &d)
+	const one = "tabProperties(tabId,title),documentTab(body(content(" + para + ",table(tableRows(tableCells(content(" + para + ")))))))"
+	q := url.Values{"includeTabsContent": {"true"}, "fields": {"revisionId,tabs(" + one + ",childTabs(" + one + ",childTabs(" + one + ")))"}}
+	var raw struct {
+		RevisionID string    `json:"revisionId"`
+		Tabs       []tabNode `json:"tabs"`
+	}
+	if err := g.send(ctx, c, http.MethodGet, g.DocsBase+"/documents/"+url.PathEscape(id)+"?"+q.Encode(), nil, &raw); err != nil {
+		return document{}, err
+	}
+	var titles []string
+	var found *tabNode
+	var walk func([]tabNode)
+	walk = func(tabs []tabNode) {
+		for i := range tabs {
+			titles = append(titles, tabs[i].TabProperties.Title)
+			if found == nil && (tab == "" || tabs[i].TabProperties.Title == tab) {
+				found = &tabs[i]
+			}
+			walk(tabs[i].ChildTabs)
+		}
+	}
+	walk(raw.Tabs)
+	if found == nil {
+		return document{}, fmt.Errorf("%s: the Doc has no tab %q; its tabs are %s", tool, tab, strings.Join(titles, ", "))
+	}
+	return document{RevisionID: raw.RevisionID, TabID: found.TabProperties.TabID, Body: found.DocumentTab.Body}, nil
 }
 
 // docUpdate sends requests that hold only if the Doc is still at the revision its positions were read from.
@@ -95,7 +152,7 @@ func one(tool, what, find string, texts []string) (int, error) {
 
 func (g *Google) docsDeleteSection(ctx context.Context, c tools.Creds, raw json.RawMessage) (string, error) {
 	const tool = "google_docs_delete_section"
-	var a struct{ File, Heading string }
+	var a struct{ File, Tab, Heading string }
 	if err := tools.Args(raw, &a); err != nil {
 		return "", err
 	}
@@ -106,7 +163,7 @@ func (g *Google) docsDeleteSection(ctx context.Context, c tools.Creds, raw json.
 	if err != nil {
 		return "", err
 	}
-	d, err := g.document(ctx, c, m.ID)
+	d, err := g.document(ctx, c, tool, m.ID, a.Tab)
 	if err != nil {
 		return "", err
 	}
@@ -134,7 +191,7 @@ func (g *Google) docsDeleteSection(ctx context.Context, c tools.Creds, raw json.
 			break
 		}
 	}
-	del := map[string]any{"deleteContentRange": map[string]any{"range": map[string]any{"startIndex": content[first].StartIndex, "endIndex": end}}}
+	del := map[string]any{"deleteContentRange": map[string]any{"range": d.span(content[first].StartIndex, end)}}
 	if err := g.docUpdate(ctx, c, m.ID, d.RevisionID, del); err != nil {
 		return "", err
 	}
@@ -143,7 +200,7 @@ func (g *Google) docsDeleteSection(ctx context.Context, c tools.Creds, raw json.
 
 func (g *Google) docsInsert(ctx context.Context, c tools.Creds, raw json.RawMessage) (string, error) {
 	const tool = "google_docs_insert"
-	var a struct{ File, After, Text, Style string }
+	var a struct{ File, Tab, After, Text, Style string }
 	if err := tools.Args(raw, &a); err != nil {
 		return "", err
 	}
@@ -164,7 +221,7 @@ func (g *Google) docsInsert(ctx context.Context, c tools.Creds, raw json.RawMess
 	if err != nil {
 		return "", err
 	}
-	d, err := g.document(ctx, c, m.ID)
+	d, err := g.document(ctx, c, tool, m.ID, a.Tab)
 	if err != nil {
 		return "", err
 	}
@@ -194,10 +251,10 @@ func (g *Google) docsInsert(ctx context.Context, c tools.Creds, raw json.RawMess
 	at := ends[n] - 1
 	size := len(utf16.Encode([]rune(a.Text)))
 	err = g.docUpdate(ctx, c, m.ID, d.RevisionID,
-		map[string]any{"insertText": map[string]any{"location": map[string]any{"index": at}, "text": "\n" + a.Text}},
+		map[string]any{"insertText": map[string]any{"location": d.at(at), "text": "\n" + a.Text}},
 		// New paragraphs would take the style of the one they follow, so each is given its own.
 		map[string]any{"updateParagraphStyle": map[string]any{
-			"range":          map[string]any{"startIndex": at + 1, "endIndex": at + 1 + size},
+			"range":          d.span(at+1, at+1+size),
 			"paragraphStyle": map[string]any{"namedStyleType": style}, "fields": "namedStyleType",
 		}})
 	if err != nil {
@@ -243,8 +300,8 @@ func tableRow(tool, find string, d document) (table, row int, cells [][]docEleme
 func (g *Google) docsTableRow(ctx context.Context, c tools.Creds, raw json.RawMessage) (string, error) {
 	const tool = "google_docs_table_row"
 	var a struct {
-		File, Find, Action string
-		Cells              []string
+		File, Tab, Find, Action string
+		Cells                   []string
 	}
 	if err := tools.Args(raw, &a); err != nil {
 		return "", err
@@ -264,7 +321,7 @@ func (g *Google) docsTableRow(ctx context.Context, c tools.Creds, raw json.RawMe
 	if err != nil {
 		return "", err
 	}
-	d, err := g.document(ctx, c, m.ID)
+	d, err := g.document(ctx, c, tool, m.ID, a.Tab)
 	if err != nil {
 		return "", err
 	}
@@ -275,7 +332,7 @@ func (g *Google) docsTableRow(ctx context.Context, c tools.Creds, raw json.RawMe
 	if len(a.Cells) > len(cells) {
 		return "", fmt.Errorf("%s: that row has %d cells, and %d were given", tool, len(cells), len(a.Cells))
 	}
-	at := map[string]any{"tableStartLocation": map[string]any{"index": table}, "rowIndex": row, "columnIndex": 0}
+	at := map[string]any{"tableStartLocation": d.at(table), "rowIndex": row, "columnIndex": 0}
 	tail := fmt.Sprintf("%s (id %s) — %s", m.Name, m.ID, m.WebViewLink)
 	if a.Action == "delete" {
 		if err := g.docUpdate(ctx, c, m.ID, d.RevisionID, map[string]any{"deleteTableRow": map[string]any{"tableCellLocation": at}}); err != nil {
@@ -291,7 +348,7 @@ func (g *Google) docsTableRow(ctx context.Context, c tools.Creds, raw json.RawMe
 	}
 	// The new row's places are read back rather than worked out, since merged cells shift them.
 	left := fmt.Errorf("%s: the new row is in %s but could not be filled, so it is empty; delete it or fill it by hand", tool, m.Name)
-	d, err = g.document(ctx, c, m.ID)
+	d, err = g.document(ctx, c, tool, m.ID, a.Tab)
 	if err != nil {
 		return "", left
 	}
@@ -312,7 +369,7 @@ func (g *Google) docsTableRow(ctx context.Context, c tools.Creds, raw json.RawMe
 		if i >= len(fresh) || len(fresh[i]) == 0 {
 			return "", left
 		}
-		fill = append(fill, map[string]any{"insertText": map[string]any{"location": map[string]any{"index": fresh[i][0].StartIndex}, "text": a.Cells[i]}})
+		fill = append(fill, map[string]any{"insertText": map[string]any{"location": d.at(fresh[i][0].StartIndex), "text": a.Cells[i]}})
 	}
 	if err := g.docUpdate(ctx, c, m.ID, d.RevisionID, fill...); err != nil {
 		return "", left
