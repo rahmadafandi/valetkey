@@ -87,15 +87,17 @@ Limits: one vault per person; a clone over `OBSIDIAN_MAX_MB` (default 200) is re
 
 On **Google Drive** (`/connect/google`) a person presses **Sign in with Google** and approves access to their Drive files. valetkey asks for one Google scope, `drive`, which covers reading and changing files, and keeps only the refresh token, encrypted like every other credential; access tokens live in memory. The page then shows which Google account is connected, which need not be the address the person signs in to valetkey with. **Disconnect** also ends the access at Google. Google stops honouring a sign-in that goes unused for six months, or when the person or their admin removes valetkey's access; the tools then answer with a link to sign in again.
 
-Four tools only read: `google_drive_search` finds files by the words in them, `google_drive_list` shows what is directly in a folder, `google_drive_read` returns one file as text, a Google Doc as markdown, a Sheet as CSV (the first sheet), Slides as plain text, and text files as they are, up to 10 MB, and `google_sheets_read` lists a Sheet's tabs or returns one tab or range as CSV. PDF, Office files and images are not read yet. Files in shared drives are included.
+Five tools only read: `google_drive_search` finds files by the words in them, `google_drive_list` shows what is directly in a folder, `google_drive_read` returns one file as text, a Google Doc as markdown, a Sheet as CSV (the first sheet), Slides as plain text, and text files as they are, up to 10 MB, `google_sheets_read` lists a Sheet's tabs or returns one tab or range as CSV, and `google_slides_read` returns a presentation slide by slide, each with its number. PDF, Office files and images are not read yet. Files in shared drives are included.
 
 The rest change things, and a token calls one only when it lists it:
 
 - `google_drive_create` makes a Doc from markdown, a Sheet from CSV, an empty Slides presentation or a folder.
 - `google_drive_move` moves a file or folder, renames it, or both. `google_drive_copy` copies a file with its formatting, for example a template to fill in; a Word, Excel or PowerPoint file is copied as a Google Doc, Sheet or Slides presentation. `google_drive_trash` moves one to the trash, where its owner can restore it for 30 days. No tool shares a file or deletes one for good.
 - `google_docs_append` adds plain text at the end of a Doc. `google_docs_replace` and `google_slides_replace` replace every exact, case-sensitive occurrence of a text and refuse when there is none.
-- `google_sheets_write` overwrites cells from a starting cell, and `google_sheets_append` adds rows after a table. Cells are read the way typing them would be, so `=SUM(A1:A3)` is a formula.
-- `google_slides_add` adds a slide with a title and body at the end of a presentation.
+- `google_sheets_write` overwrites cells from a starting cell, and `google_sheets_append` adds rows after a table. Cells are read the way typing them would be, so `=SUM(A1:A3)` is a formula. `google_sheets_rows` inserts empty rows, which take the format of the row above, or deletes rows.
+- `google_slides_add` adds a slide with a title and body at the end of a presentation. `google_slides_arrange` duplicates a slide with its design, deletes one, or moves one, by slide number.
+
+`google_slides_arrange` refuses when the presentation changed between its reading it and its change, and the call can simply be made again.
 
 A token reaches only the folders and files its `google` scope lists and what is under them, for writing as for reading; a shortcut counts as the file it points at. A new file must go in a folder within the scope, and a move must end in one. A sign-in from before valetkey asked Google for write access keeps reading, and the writing tools answer with a link to sign in again.
 

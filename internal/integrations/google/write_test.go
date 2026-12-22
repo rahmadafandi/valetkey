@@ -2,6 +2,7 @@ package google
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -347,5 +348,140 @@ func TestCopy(t *testing.T) {
 		if strings.HasSuffix(p, "/copy") && n > 0 {
 			t.Errorf("a refused call reached %s", p)
 		}
+	}
+}
+
+const deck = `{"revisionId":"rev7","slides":[
+	{"objectId":"s1","pageElements":[{"shape":{"text":{"textElements":[{"textRun":{"content":"Kick Off\n"}}]}}},{"shape":{}}]},
+	{"objectId":"s2","pageElements":[{"shape":{"text":{"textElements":[{"paragraphMarker":{}},{"textRun":{"content":"Agenda"}},{"textRun":{"content":" today\n"}}]}}},
+		{"table":{"tableRows":[{"tableCells":[{"text":{"textElements":[{"textRun":{"content":"Scope\n"}}]}},{"text":{"textElements":[{"textRun":{"content":"10 items\n"}}]}}]}]}}]},
+	{"objectId":"s3"}]}`
+
+func slidesFake(t *testing.T) (*fake, *Google, context.Context) {
+	f, g, ctx := writable(t, "")
+	f.write = func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Write([]byte(deck))
+			return
+		}
+		w.Write([]byte(`{}`))
+	}
+	return f, g, ctx
+}
+
+func TestSlidesRead(t *testing.T) {
+	f, g, ctx := slidesFake(t)
+	out, err := runTool(t, g, ctx, "google_slides_read", map[string]any{"file": slidesID})
+	if err != nil || !strings.HasPrefix(out, "Pitch — ") {
+		t.Errorf("read: %q %v", out, err)
+	}
+	has(t, "read", out, "3 slides", "Slide 1\nKick Off\n", "Slide 2\nAgenda today\nScope | 10 items\n", "Slide 3\n(no text)")
+	has(t, "read query", f.queries["/slides/presentations/"+slidesID], "fields=")
+	if _, err := runTool(t, g, ctx, "google_slides_read", map[string]any{"file": secretDoc}); !tools.IsRefusal(err) {
+		t.Errorf("outside: %v", err)
+	}
+	if _, err := runTool(t, g, ctx, "google_slides_read", map[string]any{"file": docInside}); err == nil || tools.IsRefusal(err) {
+		t.Errorf("a Doc: %v", err)
+	}
+}
+
+func TestSlidesArrange(t *testing.T) {
+	f, g, ctx := slidesFake(t)
+	run := func(args map[string]any) (string, error) {
+		args["file"] = slidesID
+		return runTool(t, g, ctx, "google_slides_arrange", args)
+	}
+	for _, c := range []struct {
+		args       map[string]any
+		out, sends string
+	}{
+		{map[string]any{"action": "duplicate", "slide": 2}, "duplicated slide 2 of Pitch; the copy is slide 3", `"duplicateObject":{"objectId":"s2"}`},
+		{map[string]any{"action": "delete", "slide": 3}, "deleted slide 3 of Pitch", `"deleteObject":{"objectId":"s3"}`},
+		{map[string]any{"action": "move", "slide": 1, "to": 3}, "moved slide 1 of Pitch to position 3", `"updateSlidesPosition":{"insertionIndex":3,"slideObjectIds":["s1"]}`},
+		{map[string]any{"action": "move", "slide": 3, "to": 1}, "moved slide 3 of Pitch to position 1", `"updateSlidesPosition":{"insertionIndex":0,"slideObjectIds":["s3"]}`},
+	} {
+		out, err := run(c.args)
+		if err != nil || !strings.HasPrefix(out, c.out) {
+			t.Errorf("%v: %q %v", c.args, out, err)
+		}
+		// The revision pins the slide numbers: a deck that changed since they were read is refused by Slides.
+		has(t, fmt.Sprint(c.args), f.bodies[slidesBatch], "POST application/json", c.sends, `"writeControl":{"requiredRevisionId":"rev7"}`)
+	}
+
+	f.calls = map[string]int{}
+	for name, args := range map[string]map[string]any{
+		"a slide past the end":   {"action": "delete", "slide": 4},
+		"slide zero":             {"action": "delete", "slide": 0},
+		"an unknown action":      {"action": "shuffle", "slide": 1},
+		"a move with no target":  {"action": "move", "slide": 1},
+		"a move to where it is":  {"action": "move", "slide": 2, "to": 2},
+		"a move past the end":    {"action": "move", "slide": 1, "to": 4},
+		"a target on a non-move": {"action": "delete", "slide": 1, "to": 2},
+	} {
+		if _, err := run(args); err == nil {
+			t.Errorf("%s was sent", name)
+		}
+	}
+	if _, err := runTool(t, g, ctx, "google_slides_arrange", map[string]any{"file": secretDoc, "action": "delete", "slide": 1}); !tools.IsRefusal(err) {
+		t.Errorf("outside: %v", err)
+	}
+	if f.calls[slidesBatch] != 0 {
+		t.Error("a refused call reached Slides")
+	}
+}
+
+func TestSheetsRows(t *testing.T) {
+	const batch = "/sheets/spreadsheets/" + sheetInside + ":batchUpdate"
+	f, g, ctx := writable(t, "")
+	f.write = func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Write([]byte(`{"sheets":[{"properties":{"sheetId":0,"title":"Parties"}},{"properties":{"sheetId":77,"title":"Costs"}}]}`))
+			return
+		}
+		w.Write([]byte(`{}`))
+	}
+	run := func(args map[string]any) (string, error) {
+		args["file"] = sheetInside
+		return runTool(t, g, ctx, "google_sheets_rows", args)
+	}
+	for _, c := range []struct {
+		args       map[string]any
+		out, sends string
+	}{
+		{map[string]any{"action": "insert", "tab": "Costs", "row": 5, "count": 2}, "inserted 2 rows at row 5 of Costs in Register",
+			`"insertDimension":{"inheritFromBefore":true,"range":{"dimension":"ROWS","endIndex":6,"sheetId":77,"startIndex":4}}`},
+		// There is no row above the first to take a format from, and Sheets refuses to be asked.
+		{map[string]any{"action": "insert", "tab": "Parties", "row": 1}, "inserted 1 rows at row 1 of Parties in Register",
+			`"insertDimension":{"inheritFromBefore":false,"range":{"dimension":"ROWS","endIndex":1,"sheetId":0,"startIndex":0}}`},
+		{map[string]any{"action": "delete", "tab": "Costs", "row": 5}, "deleted 1 rows from row 5 of Costs in Register",
+			`"deleteDimension":{"range":{"dimension":"ROWS","endIndex":5,"sheetId":77,"startIndex":4}}`},
+	} {
+		out, err := run(c.args)
+		if err != nil || !strings.HasPrefix(out, c.out) {
+			t.Errorf("%v: %q %v", c.args, out, err)
+		}
+		has(t, fmt.Sprint(c.args), f.bodies[batch], "POST application/json", c.sends)
+	}
+
+	f.calls = map[string]int{}
+	for name, args := range map[string]map[string]any{
+		"an unknown action": {"action": "hide", "tab": "Costs", "row": 1},
+		"row zero":          {"action": "insert", "tab": "Costs", "row": 0},
+		"too many rows":     {"action": "insert", "tab": "Costs", "row": 1, "count": 1001},
+		"a negative count":  {"action": "delete", "tab": "Costs", "row": 1, "count": -1},
+		"no tab":            {"action": "insert", "row": 1},
+	} {
+		if _, err := run(args); err == nil {
+			t.Errorf("%s was sent", name)
+		}
+	}
+	if _, err := run(map[string]any{"action": "insert", "tab": "Cost", "row": 1}); err == nil || !strings.Contains(err.Error(), "Parties, Costs") {
+		t.Errorf("an unknown tab: %v", err)
+	}
+	if _, err := runTool(t, g, ctx, "google_sheets_rows", map[string]any{"file": secretDoc, "action": "insert", "tab": "Costs", "row": 1}); !tools.IsRefusal(err) {
+		t.Errorf("outside: %v", err)
+	}
+	if f.calls[batch] != 0 {
+		t.Error("a refused call reached Sheets")
 	}
 }

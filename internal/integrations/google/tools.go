@@ -81,6 +81,13 @@ func (g *Google) Tools() []tools.Tool {
 			}, "file"),
 			Run: g.sheetsRead,
 		},
+		{
+			Name: "google_slides_read",
+			Description: "Read a Google Slides presentation slide by slide (read-only): each slide's number and the text on it. " +
+				"The numbers are what google_slides_arrange takes.",
+			Schema: tools.Object(map[string]any{"file": tools.Str("Google Slides ID or link")}, "file"),
+			Run:    g.slidesRead,
+		},
 	}
 	return append(read, g.writeTools()...)
 }

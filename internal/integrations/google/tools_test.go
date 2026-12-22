@@ -30,7 +30,7 @@ func TestWhichToolsWrite(t *testing.T) {
 			t.Errorf("%s: destructive %v, unscoped %v", tool.Name, tool.Destructive, tool.Unscoped)
 		}
 	}
-	if got := strings.Join(names, ","); got != "google_drive_search,google_drive_list,google_drive_read,google_sheets_read,google_drive_create,google_drive_move,google_drive_copy,google_drive_trash,google_docs_append,google_docs_replace,google_sheets_write,google_sheets_append,google_slides_add,google_slides_replace" {
+	if got := strings.Join(names, ","); got != "google_drive_search,google_drive_list,google_drive_read,google_sheets_read,google_slides_read,google_drive_create,google_drive_move,google_drive_copy,google_drive_trash,google_docs_append,google_docs_replace,google_sheets_write,google_sheets_append,google_sheets_rows,google_slides_add,google_slides_replace,google_slides_arrange" {
 		t.Errorf("tools: %s", got)
 	}
 	var _ tools.Integration = g

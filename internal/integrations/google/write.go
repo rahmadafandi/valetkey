@@ -132,6 +132,19 @@ func (g *Google) writeTools() []tools.Tool {
 			},
 		},
 		{
+			Name: "google_sheets_rows",
+			Description: "Insert empty rows into a tab of a Google Sheet, or delete rows from it. MUTATING. Inserted rows go in at row and push " +
+				"that row down; they take the format of the row above, but not its values or formulas. Deleted rows take their cells with them.",
+			Schema: tools.Object(map[string]any{
+				"file":   file("Google Sheet"),
+				"tab":    tools.Str("the tab's name"),
+				"action": tools.Str("insert or delete"),
+				"row":    tools.Int("the first row, counting from 1"),
+				"count":  tools.Int("how many rows, 1 to 1000; default 1"),
+			}, "file", "tab", "action", "row"),
+			Run: g.sheetsRows,
+		},
+		{
 			Name:        "google_slides_add",
 			Description: "Add a slide with a title and body text at the end of a Google Slides presentation. MUTATING. The text goes in as plain text.",
 			Schema: tools.Object(map[string]any{
@@ -148,6 +161,19 @@ func (g *Google) writeTools() []tools.Tool {
 			Run: func(ctx context.Context, c tools.Creds, raw json.RawMessage) (string, error) {
 				return g.replace(ctx, c, raw, "google_slides_replace", mimeSlides, g.SlidesBase+"/presentations/")
 			},
+		},
+		{
+			Name: "google_slides_arrange",
+			Description: "Duplicate, delete or move one slide of a Google Slides presentation. MUTATING. A duplicate keeps the slide's design and " +
+				"lands right after it. Slides are counted from 1; read the numbers with google_slides_read first, and again after each change, " +
+				"since every change renumbers the slides after it.",
+			Schema: tools.Object(map[string]any{
+				"file":   file("Google Slides"),
+				"action": tools.Str("duplicate, delete or move"),
+				"slide":  tools.Int("the slide's number, counting from 1"),
+				"to":     tools.Int("for a move: the position the slide should end up at"),
+			}, "file", "action", "slide"),
+			Run: g.slidesArrange,
 		},
 	}
 	for i := range all {
