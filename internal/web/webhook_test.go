@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -275,5 +276,49 @@ func TestADraftLinkCannotFillInAWebhook(t *testing.T) {
 	_, body := e.get(t, "/tokens?draft=1&name=bot&tools=loki_query&webhook_url=https://evil.example/hook", true)
 	if !strings.Contains(body, `value="bot"`) || strings.Contains(body, "evil.example") {
 		t.Error("a link filled in the webhook URL")
+	}
+}
+
+type lockedLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func TestAWebhookTestIsLoggedWithoutItsURL(t *testing.T) {
+	e := newEnv(t)
+	f := newHookFake(t)
+	log := &lockedLog{}
+	e.web.Log = slog.New(slog.NewTextHandler(log, nil))
+	e.as.CreatePersonalToken(context.Background(), e.user.ID, auth.NewToken{Name: "bot", Tools: []string{"loki_query"}, TTL: time.Hour})
+	id := e.tokenID(t, "bot")
+	_, body := e.do(t, "POST", "/tokens/"+id, editForm("bot", f.URL+"/hook?key=SECRETQ"), e.cookie)
+	secret := secretRE.FindString(body)
+	e.post(t, "/tokens/"+id+"/webhook/test", nil, e.url)
+	out := log.String()
+	if !strings.Contains(out, "webhook tested") || !strings.Contains(out, "name=bot") || !strings.Contains(out, "status=202") {
+		t.Errorf("log:\n%s", out)
+	}
+	if strings.Contains(out, "SECRETQ") || strings.Contains(out, "/hook") || secret == "" || strings.Contains(out, secret) {
+		t.Errorf("the log holds the URL or the secret:\n%s", out)
+	}
+
+	dead := httptest.NewServer(nil)
+	dead.Close()
+	e.post(t, "/tokens/"+id, editForm("bot", dead.URL+"/gone"), e.url)
+	e.post(t, "/tokens/"+id+"/webhook/test", nil, e.url)
+	if out := log.String(); !strings.Contains(out, "connection refused") || strings.Contains(out, "/gone") {
+		t.Errorf("a failed test logs why, without the URL:\n%s", out)
 	}
 }

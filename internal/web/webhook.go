@@ -42,6 +42,8 @@ func (h *Web) testWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code, err := h.Hooks.Test(r.Context(), u.ID, t.Hash)
+	// The notifier's errors never hold the URL, so this line cannot leak it.
+	h.Log.Info("webhook tested", "user", u.Email, "id", t.ID, "name", t.Name, "status", code, "err", err)
 	form := tokenForm(t)
 	form["Outcome"] = outcome(code, err)
 	h.renderEdit(w, r, u, t, form, http.StatusOK)
