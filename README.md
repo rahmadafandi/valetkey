@@ -94,10 +94,11 @@ The rest change things, and a token calls one only when it lists it:
 - `google_drive_create` makes a Doc from markdown, a Sheet from CSV, an empty Slides presentation or a folder.
 - `google_drive_move` moves a file or folder, renames it, or both. `google_drive_copy` copies a file with its formatting, for example a template to fill in; a Word, Excel or PowerPoint file is copied as a Google Doc, Sheet or Slides presentation. `google_drive_trash` moves one to the trash, where its owner can restore it for 30 days. No tool shares a file or deletes one for good.
 - `google_docs_append` adds plain text at the end of a Doc. `google_docs_replace` and `google_slides_replace` replace every exact, case-sensitive occurrence of a text and refuse when there is none.
+- `google_docs_insert` adds paragraphs after one paragraph of a Doc, as normal text or a heading. `google_docs_delete_section` removes a heading and everything under it, up to the next heading of its level or above. `google_docs_table_row` inserts a row below a table row, with its cells' text, or deletes that row. Each finds its place by text that must single out one paragraph, heading or row, and none adds or replaces an image.
 - `google_sheets_write` overwrites cells from a starting cell, and `google_sheets_append` adds rows after a table. Cells are read the way typing them would be, so `=SUM(A1:A3)` is a formula. `google_sheets_rows` inserts empty rows, which take the format of the row above, or deletes rows.
 - `google_slides_add` adds a slide with a title and body at the end of a presentation. `google_slides_arrange` duplicates a slide with its design, deletes one, or moves one, by slide number.
 
-`google_slides_arrange` refuses when the presentation changed between its reading it and its change, and the call can simply be made again.
+The Docs and Slides tools that work by position refuse when the file changed between their reading it and their change, and the call can simply be made again.
 
 A token reaches only the folders and files its `google` scope lists and what is under them, for writing as for reading; a shortcut counts as the file it points at. A new file must go in a folder within the scope, and a move must end in one. A sign-in from before valetkey asked Google for write access keeps reading, and the writing tools answer with a link to sign in again.
 

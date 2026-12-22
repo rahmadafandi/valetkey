@@ -108,6 +108,40 @@ func (g *Google) writeTools() []tools.Tool {
 			},
 		},
 		{
+			Name: "google_docs_insert",
+			Description: "Insert text as new paragraphs after one paragraph of a Google Doc. MUTATING. after is text of the paragraph to follow, " +
+				"a heading or a table cell included; it must single out one paragraph. The text goes in as plain text, in the style given.",
+			Schema: tools.Object(map[string]any{
+				"file":  file("Google Doc"),
+				"after": tools.Str("text of the paragraph the new text should follow: all of it, or enough to match only that one"),
+				"text":  tools.Str("plain text to insert; a line break starts a new paragraph"),
+				"style": tools.Str("normal (the default), title, or heading 1 to heading 6; every inserted paragraph gets it"),
+			}, "file", "after", "text"),
+			Run: g.docsInsert,
+		},
+		{
+			Name: "google_docs_delete_section",
+			Description: "Delete one section of a Google Doc: a heading and everything under it, up to the next heading of the same level or above. " +
+				"MUTATING. Its sub-sections, tables and images go with it. The Doc's version history can bring it back.",
+			Schema: tools.Object(map[string]any{
+				"file":    file("Google Doc"),
+				"heading": tools.Str("the section's heading: all of it, or enough to match only that one"),
+			}, "file", "heading"),
+			Run: g.docsDeleteSection,
+		},
+		{
+			Name: "google_docs_table_row",
+			Description: "Insert a row below one row of a table in a Google Doc, or delete that row. MUTATING. find is text that only that row holds. " +
+				"An inserted row keeps the table's layout and takes cells as its text, left to right.",
+			Schema: tools.Object(map[string]any{
+				"file":   file("Google Doc"),
+				"find":   tools.Str("text that only the row you mean holds"),
+				"action": tools.Str("insert or delete"),
+				"cells":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "for an insert: the new row's cells, left to right; leave out for an empty row"},
+			}, "file", "find", "action"),
+			Run: g.docsTableRow,
+		},
+		{
 			Name:        "google_sheets_write",
 			Description: "Write cells in a Google Sheet, starting at the top-left cell of range. MUTATING: it overwrites what those cells hold.",
 			Schema: tools.Object(map[string]any{

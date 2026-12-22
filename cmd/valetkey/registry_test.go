@@ -130,7 +130,7 @@ func TestGoogleOnlyWithClient(t *testing.T) {
 		t.Fatalf("without a Google OAuth client: %v", got)
 	}
 	got := names(config.Config{GoogleClientID: "cid", GoogleClientSecret: "secret", PublicURL: "https://valetkey.test"})
-	if strings.Join(got, ",") != "google_drive_search,google_drive_list,google_drive_read,google_sheets_read,google_slides_read,google_drive_create,google_drive_move,google_drive_copy,google_drive_trash,google_docs_append,google_docs_replace,google_sheets_write,google_sheets_append,google_sheets_rows,google_slides_add,google_slides_replace,google_slides_arrange" {
+	if strings.Join(got, ",") != "google_drive_search,google_drive_list,google_drive_read,google_sheets_read,google_slides_read,google_drive_create,google_drive_move,google_drive_copy,google_drive_trash,google_docs_append,google_docs_replace,google_docs_insert,google_docs_delete_section,google_docs_table_row,google_sheets_write,google_sheets_append,google_sheets_rows,google_slides_add,google_slides_replace,google_slides_arrange" {
 		t.Fatalf("with a Google OAuth client: %v", got)
 	}
 }
