@@ -132,6 +132,10 @@ func Load(getenv func(string) string) (Config, error) {
 	if (c.GoogleClientID == "") != (c.GoogleClientSecret == "") {
 		return Config{}, errors.New("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET turn Google Drive on together: set both or neither")
 	}
+	// A Google login already has a Google OAuth client, so Drive borrows it.
+	if c.GoogleClientID == "" && strings.TrimRight(c.OIDCIssuer, "/") == "https://accounts.google.com" {
+		c.GoogleClientID, c.GoogleClientSecret = c.OIDCClientID, c.OIDCClientSecret
+	}
 	for _, s := range Systems {
 		p := strings.ToUpper(s)
 		if u := strings.TrimRight(strings.TrimSpace(getenv(p+"_URL")), "/"); u != "" {

@@ -241,3 +241,20 @@ func TestGoogleNeedsBothValues(t *testing.T) {
 		t.Errorf("neither set: %v", err)
 	}
 }
+
+func TestGoogleFallsBackToAGoogleLoginClient(t *testing.T) {
+	m := valid()
+	m["OIDC_ISSUER"], m["OIDC_CLIENT_ID"], m["OIDC_CLIENT_SECRET"] = "https://accounts.google.com", "login.apps", "loginsec"
+	c, err := Load(env(m))
+	if err != nil || c.GoogleClientID != "login.apps" || c.GoogleClientSecret != "loginsec" {
+		t.Errorf("google login, no GOOGLE_*: %q %q %v", c.GoogleClientID, c.GoogleClientSecret, err)
+	}
+	m["GOOGLE_CLIENT_ID"], m["GOOGLE_CLIENT_SECRET"] = "own.apps", "ownsec"
+	if c, err := Load(env(m)); err != nil || c.GoogleClientID != "own.apps" || c.GoogleClientSecret != "ownsec" {
+		t.Errorf("own client wins: %q %q %v", c.GoogleClientID, c.GoogleClientSecret, err)
+	}
+	delete(m, "GOOGLE_CLIENT_SECRET")
+	if _, err := Load(env(m)); err == nil {
+		t.Error("half a GOOGLE_* pair must still be refused under a Google login")
+	}
+}
