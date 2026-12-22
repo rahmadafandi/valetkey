@@ -115,6 +115,8 @@ func (h *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /tokens/{id}/duplicate", h.duplicateToken)
 	mux.HandleFunc("GET /activity", h.activity)
 	mux.HandleFunc("POST /tokens/{id}/webhook/test", h.testWebhook)
+	mux.HandleFunc("PUT /uploads/{id}", h.putImage)
+	mux.HandleFunc("GET /uploads/{id}", h.getImage)
 	h.upstreamRoutes(mux)
 }
 

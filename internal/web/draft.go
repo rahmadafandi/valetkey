@@ -46,7 +46,7 @@ func (d *TokenDraft) Tools() []tools.Tool {
 		// It reaches nothing a scope could limit, so a token that lists it may call it.
 		Unscoped: true,
 		Run:      d.run,
-	}}
+	}, d.imageTool()}
 }
 
 func (d *TokenDraft) run(ctx context.Context, _ tools.Creds, raw json.RawMessage) (string, error) {
