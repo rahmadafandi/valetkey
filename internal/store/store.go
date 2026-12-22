@@ -81,6 +81,8 @@ type PersonalToken struct {
 	ExpiresAt        *time.Time `bun:"expires_at"` // nil means it never expires
 	CreatedAt        time.Time  `bun:"created_at"`
 	LastUsedAt       *time.Time `bun:"last_used_at"`
+	WebhookURL       string     `bun:"webhook_url"`    // empty: no webhook
+	WebhookSecret    []byte     `bun:"webhook_secret"` // sealed; signs the webhook's events
 }
 
 // ToolCall is one audited MCP tool call.
@@ -424,41 +426,31 @@ func (s *Store) ListCalls(ctx context.Context, f CallFilter) ([]ToolCall, error)
 	return calls, err
 }
 
-// Webhook is where one user is told that a token's tools may have changed.
-// Secret is sealed by the caller.
-type Webhook struct {
-	bun.BaseModel `bun:"table:webhooks"`
-	UserID        string    `bun:"user_id,pk"`
-	URL           string    `bun:"url"`
-	Secret        []byte    `bun:"secret"`
-	CreatedAt     time.Time `bun:"created_at"`
+// SetTokenWebhook sets where one of the user's tokens announces that its
+// tools may have changed, with the signing secret as sealed by the caller.
+// An empty url removes both.
+func (s *Store) SetTokenWebhook(ctx context.Context, userID string, hash []byte, url string, secret []byte) error {
+	if url == "" {
+		secret = nil
+	}
+	err := deleteOne(s.db.NewUpdate().Model((*PersonalToken)(nil)).Set("webhook_url = ?", url).Set("webhook_secret = ?", secret).
+		Where("user_id = ? AND token_hash = ?", userID, hash).Exec(ctx))
+	return notFound(err)
 }
 
-// PutWebhook sets the user's webhook, replacing the one they had.
-func (s *Store) PutWebhook(ctx context.Context, w Webhook) error {
-	w.CreatedAt = now()
-	_, err := s.db.NewInsert().Model(&w).
-		On("CONFLICT (user_id) DO UPDATE").
-		Set("url = EXCLUDED.url").Set("secret = EXCLUDED.secret").Set("created_at = EXCLUDED.created_at").
-		Exec(ctx)
-	return err
+// TokenWebhook returns the webhook URL and sealed secret of one of the user's
+// tokens, or ErrNotFound when the token has none, has expired or is not theirs.
+func (s *Store) TokenWebhook(ctx context.Context, userID string, hash []byte) (string, []byte, error) {
+	var t PersonalToken
+	err := s.db.NewSelect().Model(&t).Column("webhook_url", "webhook_secret").
+		Where("user_id = ? AND token_hash = ? AND webhook_url <> '' AND (expires_at IS NULL OR expires_at > ?)", userID, hash, now()).Scan(ctx)
+	return t.WebhookURL, t.WebhookSecret, notFound(err)
 }
 
-func (s *Store) GetWebhook(ctx context.Context, userID string) (Webhook, error) {
-	var w Webhook
-	err := s.db.NewSelect().Model(&w).Where("user_id = ?", userID).Scan(ctx)
-	return w, notFound(err)
-}
-
-func (s *Store) DeleteWebhook(ctx context.Context, userID string) error {
-	_, err := s.db.NewDelete().Model((*Webhook)(nil)).Where("user_id = ?", userID).Exec(ctx)
-	return err
-}
-
-// TokenHashes returns the hashes of the user's personal tokens that have not expired.
-func (s *Store) TokenHashes(ctx context.Context, userID string) ([][]byte, error) {
+// WebhookTokens returns the hashes of the user's unexpired tokens that have a webhook.
+func (s *Store) WebhookTokens(ctx context.Context, userID string) ([][]byte, error) {
 	var hashes [][]byte
 	err := s.db.NewSelect().Model((*PersonalToken)(nil)).Column("token_hash").
-		Where("user_id = ? AND (expires_at IS NULL OR expires_at > ?)", userID, now()).Scan(ctx, &hashes)
+		Where("user_id = ? AND webhook_url <> '' AND (expires_at IS NULL OR expires_at > ?)", userID, now()).Scan(ctx, &hashes)
 	return hashes, err
 }

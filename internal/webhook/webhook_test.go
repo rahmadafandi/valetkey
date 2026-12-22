@@ -88,14 +88,33 @@ func setup(t *testing.T) (*Notifier, store.User) {
 	return n, u
 }
 
+// tok makes a token for u whose hash is name, with a webhook at url when url is not empty.
+func tok(t *testing.T, n *Notifier, u store.User, name, url string) (hash []byte, secret string) {
+	t.Helper()
+	hash = []byte(name)
+	if _, err := n.Store.CreatePersonalToken(ctx, store.PersonalToken{UserID: u.ID, Name: name, Tools: []string{}, Scope: []byte(`{}`)}, hash); err != nil {
+		t.Fatal(err)
+	}
+	if url != "" {
+		var err error
+		if secret, err = n.Set(ctx, u.ID, hash, url); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return hash, secret
+}
+
 func TestEventIsSignedAndCarriesOnlyTheDigest(t *testing.T) {
 	n, u := setup(t)
 	r := newReceiver(t, 202)
-	secret, err := n.Set(ctx, u.ID, r.URL+"/hook")
+	hash := sha256.Sum256([]byte("vk_token"))
+	if _, err := n.Store.CreatePersonalToken(ctx, store.PersonalToken{UserID: u.ID, Name: "bot", Tools: []string{}, Scope: []byte(`{}`)}, hash[:]); err != nil {
+		t.Fatal(err)
+	}
+	secret, err := n.Set(ctx, u.ID, hash[:], r.URL+"/hook")
 	if err != nil || !strings.HasPrefix(secret, "whsec_") || len(secret) < 40 {
 		t.Fatalf("Set: %q %v", secret, err)
 	}
-	hash := sha256.Sum256([]byte("vk_token"))
 	n.Token(u.ID, hash[:])
 	g := r.wait(t, 1)[0]
 
@@ -126,7 +145,8 @@ func TestEventIsSignedAndCarriesOnlyTheDigest(t *testing.T) {
 func TestEventsForOneTokenAreCoalesced(t *testing.T) {
 	n, u := setup(t)
 	r := newReceiver(t, 202)
-	n.Set(ctx, u.ID, r.URL)
+	tok(t, n, u, "a", r.URL)
+	tok(t, n, u, "b", r.URL)
 	n.Token(u.ID, []byte("a"))
 	n.Token(u.ID, []byte("a"))
 	n.Token(u.ID, []byte("b"))
@@ -139,15 +159,15 @@ func TestEventsForOneTokenAreCoalesced(t *testing.T) {
 	r.wait(t, 1)
 }
 
-func TestUserSendsOneEventPerLiveToken(t *testing.T) {
+func TestUserSendsOneEventPerLiveTokenWithAWebhook(t *testing.T) {
 	n, u := setup(t)
 	r := newReceiver(t, 202)
-	n.Set(ctx, u.ID, r.URL)
+	tok(t, n, u, "live", r.URL)
+	tok(t, n, u, "plain", "")
+	dead, _ := tok(t, n, u, "dead", r.URL)
 	past := time.Now().Add(-time.Minute)
-	for name, exp := range map[string]*time.Time{"live": nil, "dead": &past} {
-		if _, err := n.Store.CreatePersonalToken(ctx, store.PersonalToken{UserID: u.ID, Name: name, Tools: []string{}, Scope: []byte(`{}`), ExpiresAt: exp}, []byte(name)); err != nil {
-			t.Fatal(err)
-		}
+	if err := n.Store.RenewPersonalToken(ctx, u.ID, tokenID(t, n, u, "dead"), &past); err != nil {
+		t.Fatal(err)
 	}
 	n.User(u.ID)
 	g := r.wait(t, 1)
@@ -155,6 +175,24 @@ func TestUserSendsOneEventPerLiveToken(t *testing.T) {
 	if r.count() != 1 || !strings.Contains(string(g[0].body), hex.EncodeToString([]byte("live"))) {
 		t.Errorf("%d requests, first %s", r.count(), g[0].body)
 	}
+	n.Token(u.ID, dead) // an expired token sends nothing
+	n.Token(u.ID, []byte("plain"))
+	time.Sleep(100 * time.Millisecond)
+	if r.count() != 1 {
+		t.Errorf("%d requests after events for tokens that have no live webhook", r.count())
+	}
+}
+
+func tokenID(t *testing.T, n *Notifier, u store.User, name string) string {
+	t.Helper()
+	list, _ := n.Store.ListPersonalTokens(ctx, u.ID)
+	for _, p := range list {
+		if p.Name == name {
+			return p.ID
+		}
+	}
+	t.Fatalf("no token %s", name)
+	return ""
 }
 
 func TestRetries(t *testing.T) {
@@ -171,7 +209,7 @@ func TestRetries(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			n, u := setup(t)
 			r := newReceiver(t, c.answers...)
-			n.Set(ctx, u.ID, r.URL)
+			tok(t, n, u, "a", r.URL)
 			n.Token(u.ID, []byte("a"))
 			r.wait(t, c.want)
 			time.Sleep(100 * time.Millisecond)
@@ -185,35 +223,37 @@ func TestRetries(t *testing.T) {
 func TestNothingIsSentWithoutAWebhook(t *testing.T) {
 	n, u := setup(t)
 	r := newReceiver(t, 202)
-	n.Token(u.ID, []byte("a"))
+	a, _ := tok(t, n, u, "a", "")
+	n.Token(u.ID, a)
 	n.User(u.ID)
-	n.Set(ctx, u.ID, r.URL)
-	if err := n.Remove(ctx, u.ID); err != nil {
+	b, _ := tok(t, n, u, "b", r.URL)
+	if err := n.Clear(ctx, u.ID, b); err != nil {
 		t.Fatal(err)
 	}
-	n.Token(u.ID, []byte("b"))
+	n.Token(u.ID, b)
 	time.Sleep(150 * time.Millisecond)
 	if r.count() != 0 {
 		t.Errorf("%d requests", r.count())
 	}
 	var none *Notifier
-	none.Token(u.ID, []byte("a")) // a nil notifier does nothing
+	none.Token(u.ID, a) // a nil notifier does nothing
 	none.User(u.ID)
 }
 
 func TestTestReportsTheStatusOnly(t *testing.T) {
 	n, u := setup(t)
 	r := newReceiver(t, 401)
-	if _, err := n.Test(ctx, u.ID, nil); !errors.Is(err, store.ErrNotFound) {
+	plain, _ := tok(t, n, u, "plain", "")
+	if _, err := n.Test(ctx, u.ID, plain); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("no webhook: %v", err)
 	}
-	n.Set(ctx, u.ID, r.URL)
-	code, err := n.Test(ctx, u.ID, nil)
+	a, _ := tok(t, n, u, "a", r.URL)
+	code, err := n.Test(ctx, u.ID, a)
 	if err != nil || code != 401 {
 		t.Fatalf("Test = %d %v", code, err)
 	}
-	if g := r.wait(t, 1)[0]; !strings.Contains(string(g.body), strings.Repeat("0", 64)) {
-		t.Errorf("a test without a token sends zeros: %s", g.body)
+	if g := r.wait(t, 1)[0]; !strings.Contains(string(g.body), hex.EncodeToString(a)) {
+		t.Errorf("a test names its token: %s", g.body)
 	}
 	time.Sleep(50 * time.Millisecond)
 	if r.count() != 1 {
@@ -224,16 +264,20 @@ func TestTestReportsTheStatusOnly(t *testing.T) {
 func TestSetRefusesABadURLAndDeliveryRefusesAPrivateAddress(t *testing.T) {
 	n, u := setup(t)
 	n.Guard = &netguard.Guard{}
+	a, _ := tok(t, n, u, "a", "")
 	for _, bad := range []string{"http://example.com/hook", "https://user:pw@example.com/", "not a url", ""} {
-		if _, err := n.Set(ctx, u.ID, bad); err == nil {
+		if _, err := n.Set(ctx, u.ID, a, bad); err == nil {
 			t.Errorf("Set(%q) was accepted", bad)
 		}
 	}
-	if _, err := n.Set(ctx, u.ID, "https://127.0.0.1:9/hook"); err != nil {
+	if _, err := n.Set(ctx, u.ID, a, "https://127.0.0.1:9/hook"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.Test(ctx, u.ID, nil); !errors.Is(err, netguard.ErrNotPublic) {
+	if _, err := n.Test(ctx, u.ID, a); !errors.Is(err, netguard.ErrNotPublic) {
 		t.Errorf("private address: %v", err)
+	}
+	if _, err := n.Set(ctx, "someone-else", a, "https://x.example/"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("another user set a webhook on the token: %v", err)
 	}
 }
 
@@ -242,26 +286,23 @@ func TestAnAttemptIsCutOffAtTheTimeout(t *testing.T) {
 	n.Timeout = 50 * time.Millisecond
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(2 * time.Second) }))
 	defer slow.Close()
-	n.Set(ctx, u.ID, slow.URL)
+	a, _ := tok(t, n, u, "a", slow.URL)
 	start := time.Now()
-	if _, err := n.Test(ctx, u.ID, nil); err == nil || time.Since(start) > time.Second {
+	if _, err := n.Test(ctx, u.ID, a); err == nil || time.Since(start) > time.Second {
 		t.Errorf("err = %v after %v", err, time.Since(start))
 	}
 }
 
 func TestTheSecretIsSealedAndReplacedOnSet(t *testing.T) {
 	n, u := setup(t)
-	a, _ := n.Set(ctx, u.ID, "https://a.example/hook")
-	b, _ := n.Set(ctx, u.ID, "https://a.example/hook")
+	h, a := tok(t, n, u, "a", "https://a.example/hook")
+	b, _ := n.Set(ctx, u.ID, h, "https://a.example/hook")
 	if a == b {
-		t.Error("saving again must make a new secret")
+		t.Error("setting again must make a new secret")
 	}
-	w, _ := n.Store.GetWebhook(ctx, u.ID)
-	if strings.Contains(string(w.Secret), b) {
+	_, sealed, _ := n.Store.TokenWebhook(ctx, u.ID, h)
+	if len(sealed) == 0 || strings.Contains(string(sealed), b) {
 		t.Error("the secret is stored in the clear")
-	}
-	if url, err := n.URL(ctx, u.ID); err != nil || url != "https://a.example/hook" {
-		t.Errorf("URL = %q %v", url, err)
 	}
 }
 
@@ -290,7 +331,7 @@ func TestTheURLIsNotLogged(t *testing.T) {
 	n.Retry = []time.Duration{}
 	dead := httptest.NewServer(nil)
 	dead.Close()
-	n.Set(ctx, u.ID, dead.URL+"/hook?key=SECRETQ")
+	tok(t, n, u, "a", dead.URL+"/hook?key=SECRETQ")
 	n.Token(u.ID, []byte("a"))
 	deadline := time.Now().Add(3 * time.Second)
 	for !strings.Contains(log.String(), "webhook dropped") && time.Now().Before(deadline) {
@@ -304,7 +345,7 @@ func TestTheURLIsNotLogged(t *testing.T) {
 func TestRetriesRepeatTheSameEvent(t *testing.T) {
 	n, u := setup(t)
 	r := newReceiver(t, 503, 503, 202)
-	n.Set(ctx, u.ID, r.URL)
+	tok(t, n, u, "a", r.URL)
 	n.Token(u.ID, []byte("a"))
 	g := r.wait(t, 3)
 	if string(g[0].body) != string(g[2].body) || g[0].sig != g[2].sig {
@@ -323,7 +364,7 @@ func TestAPrivateAddressIsNotRetried(t *testing.T) {
 	n.Log = slog.New(slog.NewTextHandler(log, nil))
 	n.Guard = &netguard.Guard{}
 	n.Retry = []time.Duration{time.Hour}
-	n.Set(ctx, u.ID, "https://127.0.0.1:9/hook")
+	tok(t, n, u, "a", "https://127.0.0.1:9/hook")
 	n.Token(u.ID, []byte("a"))
 	deadline := time.Now().Add(2 * time.Second)
 	for !strings.Contains(log.String(), "webhook dropped") && time.Now().Before(deadline) {
@@ -350,7 +391,7 @@ func TestEventsDuringADeliveryBecomeOneMore(t *testing.T) {
 		w.WriteHeader(202)
 	}))
 	defer srv.Close()
-	n.Set(ctx, u.ID, srv.URL)
+	tok(t, n, u, "a", srv.URL)
 	n.Token(u.ID, []byte("a"))
 	time.Sleep(80 * time.Millisecond) // the first delivery is now waiting on the receiver
 	n.Token(u.ID, []byte("a"))

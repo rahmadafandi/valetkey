@@ -350,50 +350,45 @@ func TestReserveWrite(t *testing.T) {
 	}
 }
 
-func TestWebhooks(t *testing.T) {
-	s := OpenTest(t)
-	u, _ := s.UpsertUser(ctx, "rahmad@example.com")
-	other, _ := s.UpsertUser(ctx, "bob@example.com")
-	if _, err := s.GetWebhook(ctx, u.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("no webhook yet: %v", err)
-	}
-	if err := s.PutWebhook(ctx, Webhook{UserID: u.ID, URL: "https://a.example/hook", Secret: []byte("s1")}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.PutWebhook(ctx, Webhook{UserID: u.ID, URL: "https://b.example/hook", Secret: []byte("s2")}); err != nil {
-		t.Fatal(err)
-	}
-	w, err := s.GetWebhook(ctx, u.ID)
-	if err != nil || w.URL != "https://b.example/hook" || string(w.Secret) != "s2" {
-		t.Fatalf("replaced: %+v %v", w, err)
-	}
-	if _, err := s.GetWebhook(ctx, other.ID); !errors.Is(err, ErrNotFound) {
-		t.Errorf("another user sees it: %v", err)
-	}
-	if err := s.DeleteWebhook(ctx, u.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.GetWebhook(ctx, u.ID); !errors.Is(err, ErrNotFound) {
-		t.Errorf("after delete: %v", err)
-	}
-}
-
-func TestTokenHashes(t *testing.T) {
+func TestTokenWebhooks(t *testing.T) {
 	s := OpenTest(t)
 	u, _ := s.UpsertUser(ctx, "rahmad@example.com")
 	other, _ := s.UpsertUser(ctx, "bob@example.com")
 	past, future := time.Now().Add(-time.Minute), time.Now().Add(time.Hour)
-	mk := func(userID, name string, exp *time.Time, hash string) {
+	mk := func(userID, name string, exp *time.Time) []byte {
 		t.Helper()
-		if _, err := s.CreatePersonalToken(ctx, PersonalToken{UserID: userID, Name: name, Tools: []string{}, Scope: []byte(`{}`), ExpiresAt: exp}, []byte(hash)); err != nil {
+		if _, err := s.CreatePersonalToken(ctx, PersonalToken{UserID: userID, Name: name, Tools: []string{}, Scope: []byte(`{}`), ExpiresAt: exp}, []byte("h-"+name)); err != nil {
+			t.Fatal(err)
+		}
+		return []byte("h-" + name)
+	}
+	forever, later, old, plain, bobs := mk(u.ID, "forever", nil), mk(u.ID, "later", &future), mk(u.ID, "old", &past), mk(u.ID, "plain", nil), mk(other.ID, "bob", nil)
+
+	if _, _, err := s.TokenWebhook(ctx, u.ID, forever); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no webhook yet: %v", err)
+	}
+	for _, h := range [][]byte{forever, later, old} {
+		if err := s.SetTokenWebhook(ctx, u.ID, h, "https://a.example/"+string(h), []byte("s-"+string(h))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	mk(u.ID, "forever", nil, "h-forever")
-	mk(u.ID, "later", &future, "h-later")
-	mk(u.ID, "old", &past, "h-old")
-	mk(other.ID, "bob", nil, "h-bob")
-	got, err := s.TokenHashes(ctx, u.ID)
+	if err := s.SetTokenWebhook(ctx, u.ID, bobs, "https://evil.example/", []byte("x")); !errors.Is(err, ErrNotFound) {
+		t.Errorf("set on another user's token: %v", err)
+	}
+	if err := s.SetTokenWebhook(ctx, other.ID, bobs, "https://bob.example/", []byte("s-bob")); err != nil {
+		t.Fatal(err)
+	}
+
+	url, secret, err := s.TokenWebhook(ctx, u.ID, forever)
+	if err != nil || url != "https://a.example/h-forever" || string(secret) != "s-h-forever" {
+		t.Errorf("TokenWebhook = %q %q %v", url, secret, err)
+	}
+	for name, h := range map[string][]byte{"expired": old, "without a URL": plain, "another user's": bobs} {
+		if _, _, err := s.TokenWebhook(ctx, u.ID, h); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s token: %v", name, err)
+		}
+	}
+	got, err := s.WebhookTokens(ctx, u.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,6 +398,33 @@ func TestTokenHashes(t *testing.T) {
 	}
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"h-forever", "h-later"}) {
-		t.Errorf("TokenHashes = %v", names)
+		t.Errorf("WebhookTokens = %v", names)
+	}
+
+	list, _ := s.ListPersonalTokens(ctx, u.ID)
+	for _, p := range list {
+		if p.Name == "forever" && p.WebhookURL != "https://a.example/h-forever" {
+			t.Errorf("the listed token has no URL: %+v", p)
+		}
+	}
+	if err := s.SetTokenWebhook(ctx, u.ID, forever, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.TokenWebhook(ctx, u.ID, forever); !errors.Is(err, ErrNotFound) {
+		t.Errorf("after clearing: %v", err)
+	}
+	// Editing a token keeps its webhook.
+	p := list[0]
+	for _, x := range list {
+		if x.Name == "later" {
+			p = x
+		}
+	}
+	p.Name = "renamed"
+	if err := s.UpdatePersonalToken(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if url, _, err := s.TokenWebhook(ctx, u.ID, later); err != nil || url == "" {
+		t.Errorf("after an edit: %q %v", url, err)
 	}
 }

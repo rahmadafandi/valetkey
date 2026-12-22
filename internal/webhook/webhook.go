@@ -1,5 +1,5 @@
-// Package webhook tells a user's own service that the tools of one of their
-// personal tokens may have changed, so an agent that cached the list can read
+// Package webhook tells the service a personal token names that the token's
+// tools may have changed, so an agent that cached the list can read
 // it again. The request names the token by the hash valetkey stores, never by
 // the token, and is signed with a secret only the user has seen.
 package webhook
@@ -44,30 +44,24 @@ type Notifier struct {
 	state map[string]int // by user and token hash: waiting, sending or sendAgain
 }
 
-func aad(userID string) []byte { return []byte("webhook/" + userID) }
+func aad(userID string, hash []byte) []byte {
+	return []byte("webhook/" + userID + "/" + hex.EncodeToString(hash))
+}
 
-// Set stores the user's webhook URL with a new secret and returns the secret,
-// which cannot be read back afterwards.
-func (n *Notifier) Set(ctx context.Context, userID, to string) (string, error) {
+// Set gives the user's token with this hash a webhook URL and a new secret,
+// and returns the secret, which cannot be read back afterwards.
+func (n *Notifier) Set(ctx context.Context, userID string, hash []byte, to string) (string, error) {
 	if _, err := n.Guard.CheckURL(to); err != nil {
 		return "", err
 	}
 	secret := SecretPrefix + rand.Text() + rand.Text()
-	err := n.Store.PutWebhook(ctx, store.Webhook{UserID: userID, URL: to, Secret: n.Vault.Seal([]byte(secret), aad(userID))})
+	err := n.Store.SetTokenWebhook(ctx, userID, hash, to, n.Vault.Seal([]byte(secret), aad(userID, hash)))
 	return secret, err
 }
 
-func (n *Notifier) Remove(ctx context.Context, userID string) error {
-	return n.Store.DeleteWebhook(ctx, userID)
-}
-
-// URL returns the user's webhook URL, or "" when they have none.
-func (n *Notifier) URL(ctx context.Context, userID string) (string, error) {
-	w, err := n.Store.GetWebhook(ctx, userID)
-	if errors.Is(err, store.ErrNotFound) {
-		return "", nil
-	}
-	return w.URL, err
+// Clear removes the token's webhook.
+func (n *Notifier) Clear(ctx context.Context, userID string, hash []byte) error {
+	return n.Store.SetTokenWebhook(ctx, userID, hash, "", nil)
 }
 
 // What a token's event is doing; no entry means nothing.
@@ -120,6 +114,7 @@ func (n *Notifier) schedule(key, userID string, hash []byte) {
 }
 
 // User says the tools of every live token of the user may have changed.
+// Tokens without a webhook are skipped.
 func (n *Notifier) User(userID string) {
 	if n == nil {
 		return
@@ -127,10 +122,7 @@ func (n *Notifier) User(userID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if w, err := n.Store.GetWebhook(ctx, userID); err != nil || w.URL == "" {
-			return // no webhook: do not even list the tokens
-		}
-		hashes, err := n.Store.TokenHashes(ctx, userID)
+		hashes, err := n.Store.WebhookTokens(ctx, userID)
 		if err != nil {
 			n.Log.Warn("webhook: list tokens", "user", userID, "err", err)
 			return
@@ -141,13 +133,10 @@ func (n *Notifier) User(userID string) {
 	}()
 }
 
-// Test sends one event now, with no retry, and returns the receiver's status
-// code. A nil hash sends zeros, which no receiver knows.
+// Test sends one event for the token now, with no retry, and returns the
+// receiver's status code, or store.ErrNotFound when the token has no webhook.
 func (n *Notifier) Test(ctx context.Context, userID string, hash []byte) (int, error) {
-	if hash == nil {
-		hash = make([]byte, sha256.Size)
-	}
-	url, secret, err := n.load(ctx, userID)
+	url, secret, err := n.load(ctx, userID, hash)
 	if err != nil {
 		return 0, err
 	}
@@ -157,7 +146,7 @@ func (n *Notifier) Test(ctx context.Context, userID string, hash []byte) (int, e
 
 func (n *Notifier) deliver(userID string, hash []byte) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	url, secret, err := n.load(ctx, userID)
+	url, secret, err := n.load(ctx, userID, hash)
 	cancel()
 	if errors.Is(err, store.ErrNotFound) {
 		return
@@ -187,14 +176,15 @@ func (n *Notifier) deliver(userID string, hash []byte) {
 	}
 }
 
-// load returns the user's webhook URL and signing secret, or store.ErrNotFound.
-func (n *Notifier) load(ctx context.Context, userID string) (string, []byte, error) {
-	w, err := n.Store.GetWebhook(ctx, userID)
+// load returns the token's webhook URL and signing secret, or
+// store.ErrNotFound when it has none or has expired.
+func (n *Notifier) load(ctx context.Context, userID string, hash []byte) (string, []byte, error) {
+	url, sealed, err := n.Store.TokenWebhook(ctx, userID, hash)
 	if err != nil {
 		return "", nil, err
 	}
-	secret, err := n.Vault.Open(w.Secret, aad(userID))
-	return w.URL, secret, err
+	secret, err := n.Vault.Open(sealed, aad(userID, hash))
+	return url, secret, err
 }
 
 // event builds the body for one event and returns it with the event's ID.
