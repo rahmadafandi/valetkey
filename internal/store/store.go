@@ -423,3 +423,42 @@ func (s *Store) ListCalls(ctx context.Context, f CallFilter) ([]ToolCall, error)
 	err := q.Scan(ctx)
 	return calls, err
 }
+
+// Webhook is where one user is told that a token's tools may have changed.
+// Secret is sealed by the caller.
+type Webhook struct {
+	bun.BaseModel `bun:"table:webhooks"`
+	UserID        string    `bun:"user_id,pk"`
+	URL           string    `bun:"url"`
+	Secret        []byte    `bun:"secret"`
+	CreatedAt     time.Time `bun:"created_at"`
+}
+
+// PutWebhook sets the user's webhook, replacing the one they had.
+func (s *Store) PutWebhook(ctx context.Context, w Webhook) error {
+	w.CreatedAt = now()
+	_, err := s.db.NewInsert().Model(&w).
+		On("CONFLICT (user_id) DO UPDATE").
+		Set("url = EXCLUDED.url").Set("secret = EXCLUDED.secret").Set("created_at = EXCLUDED.created_at").
+		Exec(ctx)
+	return err
+}
+
+func (s *Store) GetWebhook(ctx context.Context, userID string) (Webhook, error) {
+	var w Webhook
+	err := s.db.NewSelect().Model(&w).Where("user_id = ?", userID).Scan(ctx)
+	return w, notFound(err)
+}
+
+func (s *Store) DeleteWebhook(ctx context.Context, userID string) error {
+	_, err := s.db.NewDelete().Model((*Webhook)(nil)).Where("user_id = ?", userID).Exec(ctx)
+	return err
+}
+
+// TokenHashes returns the hashes of the user's personal tokens that have not expired.
+func (s *Store) TokenHashes(ctx context.Context, userID string) ([][]byte, error) {
+	var hashes [][]byte
+	err := s.db.NewSelect().Model((*PersonalToken)(nil)).Column("token_hash").
+		Where("user_id = ? AND (expires_at IS NULL OR expires_at > ?)", userID, now()).Scan(ctx, &hashes)
+	return hashes, err
+}

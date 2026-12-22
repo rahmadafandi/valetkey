@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -346,5 +347,62 @@ func TestReserveWrite(t *testing.T) {
 	}
 	if done == nil || done.MS != 12 || done.TokenName != "atlas" || done.Tool != "jenkins_deploy" || !done.IsWrite {
 		t.Errorf("finished row = %+v; finishing must keep what the reservation stored", done)
+	}
+}
+
+func TestWebhooks(t *testing.T) {
+	s := OpenTest(t)
+	u, _ := s.UpsertUser(ctx, "rahmad@example.com")
+	other, _ := s.UpsertUser(ctx, "bob@example.com")
+	if _, err := s.GetWebhook(ctx, u.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no webhook yet: %v", err)
+	}
+	if err := s.PutWebhook(ctx, Webhook{UserID: u.ID, URL: "https://a.example/hook", Secret: []byte("s1")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutWebhook(ctx, Webhook{UserID: u.ID, URL: "https://b.example/hook", Secret: []byte("s2")}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.GetWebhook(ctx, u.ID)
+	if err != nil || w.URL != "https://b.example/hook" || string(w.Secret) != "s2" {
+		t.Fatalf("replaced: %+v %v", w, err)
+	}
+	if _, err := s.GetWebhook(ctx, other.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("another user sees it: %v", err)
+	}
+	if err := s.DeleteWebhook(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetWebhook(ctx, u.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("after delete: %v", err)
+	}
+}
+
+func TestTokenHashes(t *testing.T) {
+	s := OpenTest(t)
+	u, _ := s.UpsertUser(ctx, "rahmad@example.com")
+	other, _ := s.UpsertUser(ctx, "bob@example.com")
+	past, future := time.Now().Add(-time.Minute), time.Now().Add(time.Hour)
+	mk := func(userID, name string, exp *time.Time, hash string) {
+		t.Helper()
+		if _, err := s.CreatePersonalToken(ctx, PersonalToken{UserID: userID, Name: name, Tools: []string{}, Scope: []byte(`{}`), ExpiresAt: exp}, []byte(hash)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk(u.ID, "forever", nil, "h-forever")
+	mk(u.ID, "later", &future, "h-later")
+	mk(u.ID, "old", &past, "h-old")
+	mk(other.ID, "bob", nil, "h-bob")
+	got, err := s.TokenHashes(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, h := range got {
+		names = append(names, string(h))
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"h-forever", "h-later"}) {
+		t.Errorf("TokenHashes = %v", names)
 	}
 }
