@@ -79,7 +79,7 @@ The clone lives in `OBSIDIAN_DIR/<user id>` and is only a cache of the repositor
 
 Limits: one vault per person; a clone over `OBSIDIAN_MAX_MB` (default 200) is refused; a note written by a tool is at most 256 KiB. The clone and its lock are local, so run one valetkey process when Obsidian is on.
 
-**Google Drive.** Turned on by `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` together, since nobody pastes a Google secret: each person signs in with Google. The operator makes one OAuth client for the whole instance, in the [Google Cloud console](https://console.cloud.google.com/apis/credentials):
+**Google Drive.** Turned on by `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` together, since nobody pastes a Google secret: each person signs in with Google. When both are empty and `OIDC_ISSUER` is `https://accounts.google.com`, Drive is on with the login's own client (`OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`), which then needs the steps below too. The operator makes one OAuth client for the whole instance, in the [Google Cloud console](https://console.cloud.google.com/apis/credentials):
 
 1. In a Google Cloud project, enable the Google Drive API, and the Google Docs, Google Sheets and Google Slides APIs for the tools that edit those files.
 2. Set up the OAuth consent screen. Choose **Internal** when the project belongs to a Google Workspace organization, so only its accounts can sign in and Google asks for no verification. With **External**, Google treats the Drive scope as restricted: the app stays in testing, limited to the test users you list and with sign-ins that end after seven days, until Google verifies it.
@@ -284,7 +284,7 @@ Names and defaults match [.env.example](.env.example).
 | `NOTION_URL`, `NOTION_INSECURE` | no | | Turns Notion on, `true` skips TLS verification |
 | `OBSIDIAN_DIR` | no | | Turns Obsidian on; the directory holding vault clones, for example `/data/obsidian` in the image |
 | `OBSIDIAN_MAX_MB` | no | `200` | The most one vault clone may take |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | | Turn Google Drive on, together; the OAuth client people sign in to Google through, with the redirect URI `<PUBLIC_URL>/connect/google/callback` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | no | | Turn Google Drive on, together (default: the `OIDC_*` client when `OIDC_ISSUER` is Google); the OAuth client people sign in to Google through, with the redirect URI `<PUBLIC_URL>/connect/google/callback` |
 | `UPSTREAM_ALLOW_HOSTS` | no | | Exact host names of MCP servers that may use http and skip the address check, comma-separated |
 
 ## More
