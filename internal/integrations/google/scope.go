@@ -48,7 +48,8 @@ func fileID(s string) (string, error) {
 func (g *Google) ScopeKey() string { return "google" }
 
 // ParseScope reads folder and file IDs or links; a token reaches those and
-// everything under them. The single entry * is the whole Drive.
+// everything under them. An entry "calendar:<ID>" is one calendar. The single
+// entry * is the whole Drive and every calendar.
 func (g *Google) ParseScope(raw json.RawMessage) (any, error) {
 	list, err := tools.StringOrList(raw)
 	if err != nil || len(list) == 0 {
@@ -62,6 +63,13 @@ func (g *Google) ParseScope(raw json.RawMessage) (any, error) {
 	}
 	ids := make([]string, 0, len(list))
 	for _, s := range list {
+		if strings.HasPrefix(s, calendarPrefix) {
+			if s == calendarPrefix {
+				return nil, errors.New(`name the calendar after "calendar:", such as "calendar:primary"`)
+			}
+			ids = append(ids, s)
+			continue
+		}
 		id, err := fileID(s)
 		if err != nil {
 			return nil, err

@@ -1,4 +1,4 @@
-// Package google reads a person's Google Drive on their behalf.
+// Package google reads and changes a person's Google Drive and Calendar on their behalf.
 package google
 
 import (
@@ -20,7 +20,7 @@ import (
 	"github.com/rahmadafandi/valetkey/internal/upstream"
 )
 
-// driveScope is all valetkey asks Google for: read and change every file the
+// driveScope is what valetkey asks Google for in Drive: read and change every file the
 // account can open. Google has no scope that reads everything but writes only Docs.
 const driveScope = "https://www.googleapis.com/auth/drive"
 
@@ -34,18 +34,18 @@ var (
 	// which it does when the account already granted this client access.
 	ErrNoRefreshToken = errors.New("Google sent no refresh token")
 
-	errNotFound  = errors.New("not found, or you cannot open it in Google Drive")
-	errForbidden = errors.New("Google Drive refused")
+	errNotFound  = errors.New("not found, or this Google account cannot open it")
+	errForbidden = errors.New("Google refused")
 	// errBusy is Drive's rate limit, which it answers with 403 or 429.
-	errBusy = errors.New("Google Drive is limiting requests; try again in a minute")
+	errBusy = errors.New("Google is limiting requests; try again in a minute")
 )
 
 type Google struct {
 	clientID, clientSecret, publicURL string
 
-	APIBase, UploadBase, DocsBase, SheetsBase, SlidesBase string
-	AuthURL, TokenURL, RevokeURL                          string
-	HTTP                                                  *http.Client
+	APIBase, UploadBase, DocsBase, SheetsBase, SlidesBase, CalendarBase string
+	AuthURL, TokenURL, RevokeURL                                        string
+	HTTP                                                                *http.Client
 	// Save stores a user's credentials again, for the day Google answers a
 	// refresh with a new refresh token. May be nil.
 	Save func(ctx context.Context, userID string, c tools.Creds) error
@@ -63,23 +63,24 @@ type accessToken struct {
 func New(clientID, clientSecret, publicURL string) *Google {
 	return &Google{
 		clientID: clientID, clientSecret: clientSecret, publicURL: publicURL,
-		APIBase:    "https://www.googleapis.com/drive/v3",
-		UploadBase: "https://www.googleapis.com/upload/drive/v3",
-		DocsBase:   "https://docs.googleapis.com/v1",
-		SheetsBase: "https://sheets.googleapis.com/v4",
-		SlidesBase: "https://slides.googleapis.com/v1",
-		AuthURL:    "https://accounts.google.com/o/oauth2/v2/auth",
-		TokenURL:   "https://oauth2.googleapis.com/token",
-		RevokeURL:  "https://oauth2.googleapis.com/revoke",
-		HTTP:       upstream.Client(false),
-		now:        time.Now,
+		APIBase:      "https://www.googleapis.com/drive/v3",
+		UploadBase:   "https://www.googleapis.com/upload/drive/v3",
+		DocsBase:     "https://docs.googleapis.com/v1",
+		SheetsBase:   "https://sheets.googleapis.com/v4",
+		SlidesBase:   "https://slides.googleapis.com/v1",
+		CalendarBase: "https://www.googleapis.com/calendar/v3",
+		AuthURL:      "https://accounts.google.com/o/oauth2/v2/auth",
+		TokenURL:     "https://oauth2.googleapis.com/token",
+		RevokeURL:    "https://oauth2.googleapis.com/revoke",
+		HTTP:         upstream.Client(false),
+		now:          time.Now,
 
 		searchBudget: 200,
 	}
 }
 
 func (g *Google) System() string { return "google" }
-func (g *Google) Title() string  { return "Google Drive" }
+func (g *Google) Title() string  { return "Google Drive and Calendar" }
 
 // Fields names what is stored. Nobody types it: it comes from the sign-in on
 // the integration's own connect page.
@@ -91,7 +92,7 @@ func (g *Google) ConnectURL(publicURL string) string { return publicURL + "/conn
 
 func (g *Google) oauth() *oauth2.Config {
 	return &oauth2.Config{
-		ClientID: g.clientID, ClientSecret: g.clientSecret, Scopes: []string{driveScope},
+		ClientID: g.clientID, ClientSecret: g.clientSecret, Scopes: append([]string{driveScope}, calendarScopes...),
 		RedirectURL: g.publicURL + "/connect/google/callback",
 		Endpoint:    oauth2.Endpoint{AuthURL: g.AuthURL, TokenURL: g.TokenURL, AuthStyle: oauth2.AuthStyleInParams},
 	}

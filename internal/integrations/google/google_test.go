@@ -85,7 +85,7 @@ func newFake(t *testing.T) (*fake, *Google) {
 				return
 			}
 			http.NotFound(w, r)
-		case slices.Contains([]string{"drive", "upload", "docs", "sheets", "slides"}, strings.Split(r.URL.Path, "/")[1]):
+		case slices.Contains([]string{"drive", "upload", "docs", "sheets", "slides", "calendar"}, strings.Split(r.URL.Path, "/")[1]):
 			if r.Header.Get("Authorization") != "Bearer "+accessTok {
 				http.Error(w, `{"error":{"message":"bad token"}}`, http.StatusUnauthorized)
 				return
@@ -107,6 +107,7 @@ func newFake(t *testing.T) (*fake, *Google) {
 	g := New("cid", "csecret", "https://valet.example.com")
 	g.APIBase, g.AuthURL, g.TokenURL, g.RevokeURL = f.URL+"/drive", f.URL+"/auth", f.URL+"/token", f.URL+"/revoke"
 	g.UploadBase, g.DocsBase, g.SheetsBase, g.SlidesBase = f.URL+"/upload", f.URL+"/docs", f.URL+"/sheets", f.URL+"/slides"
+	g.CalendarBase = f.URL + "/calendar"
 	return f, g
 }
 
@@ -120,7 +121,7 @@ func TestSignInURL(t *testing.T) {
 	}
 	q := u.Query()
 	for k, want := range map[string]string{
-		"scope": "https://www.googleapis.com/auth/drive", "access_type": "offline", "prompt": "consent",
+		"scope": "https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.freebusy", "access_type": "offline", "prompt": "consent",
 		"code_challenge_method": "S256", "redirect_uri": "https://valet.example.com/connect/google/callback",
 		"state": "st", "client_id": "cid", "response_type": "code",
 	} {
@@ -269,7 +270,7 @@ func TestRevoke(t *testing.T) {
 
 func TestIntegrationShape(t *testing.T) {
 	_, g := newFake(t)
-	if g.System() != "google" || g.Title() != "Google Drive" || len(g.Fields()) == 0 {
+	if g.System() != "google" || g.Title() != "Google Drive and Calendar" || len(g.Fields()) == 0 {
 		t.Errorf("%s %s %v", g.System(), g.Title(), g.Fields())
 	}
 	if got := g.ConnectURL("https://v.example"); got != "https://v.example/connect/google" {

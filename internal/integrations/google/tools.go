@@ -101,7 +101,7 @@ func (g *Google) Tools() []tools.Tool {
 			Run:     g.structureRead,
 		},
 	}
-	return append(read, g.writeTools()...)
+	return append(append(read, g.writeTools()...), g.calendarTools()...)
 }
 
 // line is one file as the tools show it.
