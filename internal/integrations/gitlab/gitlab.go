@@ -386,6 +386,37 @@ func (g *GitLab) mergeMR(ctx context.Context, c tools.Creds, project string, id 
 	return "merged:\n" + merged.summary(), nil
 }
 
+// updateMR changes an open merge request's title, its description, or both.
+// A nil description is left alone; an empty one clears it.
+func (g *GitLab) updateMR(ctx context.Context, c tools.Creds, project string, id int, title string, desc *string) (string, error) {
+	pp, err := projectPath(project)
+	if err != nil {
+		return "", err
+	}
+	change := map[string]any{}
+	if title = strings.TrimSpace(title); title != "" {
+		change["title"] = title
+	}
+	if desc != nil {
+		change["description"] = *desc
+	}
+	if len(change) == 0 {
+		return "", errors.New("give title, description, or both")
+	}
+	m, err := g.getMR(ctx, c, pp, id)
+	if err != nil {
+		return "", err
+	}
+	if m.State != "opened" {
+		return "", fmt.Errorf("refused: MR !%d is %s", id, m.State)
+	}
+	var out mergeRequest
+	if _, err := g.do(ctx, c, http.MethodPut, fmt.Sprintf("%s/merge_requests/%d", pp, id), change, &out, 1<<20); err != nil {
+		return "", err
+	}
+	return "updated:\n" + out.summary(), nil
+}
+
 func (g *GitLab) comment(ctx context.Context, c tools.Creds, project string, id int, text string) (string, error) {
 	pp, err := projectPath(project)
 	if err != nil {
@@ -415,6 +446,12 @@ func (g *GitLab) Tools() []tools.Tool {
 		Strategy          string `json:"strategy"`
 		CloseSourceBranch bool   `json:"close_source_branch"`
 		Text              string `json:"text"`
+	}
+	type updateArgs struct {
+		Project     string  `json:"project"`
+		ID          int     `json:"id"`
+		Title       string  `json:"title"`
+		Description *string `json:"description"`
 	}
 	parse := func(raw json.RawMessage) (mrArgs, error) {
 		var a mrArgs
@@ -483,6 +520,23 @@ func (g *GitLab) Tools() []tools.Tool {
 					return "", err
 				}
 				return g.mergeMR(ctx, c, a.Project, a.ID, a.ExpectedCommit, a.Strategy, a.CloseSourceBranch)
+			},
+		},
+		{
+			Name: "gitlab_mr_update",
+			Description: "Change an open merge request's title, description, or both. MUTATING (visible to the team). " +
+				"The description is replaced whole, so read it with gitlab_mr_get first and send all of it back.",
+			Schema: tools.Object(map[string]any{
+				"project": project, "id": id,
+				"title": tools.Str("the new title"), "description": tools.Str("the new description (markdown), all of it; empty clears it"),
+			}, "project", "id"),
+			Destructive: true,
+			Run: func(ctx context.Context, c tools.Creds, raw json.RawMessage) (string, error) {
+				var a updateArgs
+				if err := tools.Args(raw, &a); err != nil {
+					return "", err
+				}
+				return g.updateMR(ctx, c, a.Project, a.ID, a.Title, a.Description)
 			},
 		},
 		{

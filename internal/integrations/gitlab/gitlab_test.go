@@ -81,6 +81,8 @@ func newFake(t *testing.T) *fake {
 		case "GET " + projectBase + "/merge_requests/7/diffs":
 			w.Write([]byte(`[{"old_path":"app/auth.py","new_path":"app/auth.py","diff":"@@ -1,2 +1,4 @@\n-old\n+fixed\n+two\n+three\n"},
 			 {"old_path":"old.py","new_path":"old.py","deleted_file":true,"diff":"@@ -1 +0,0 @@\n-gone\n"}]`))
+		case "PUT " + projectBase + "/merge_requests/7":
+			w.Write([]byte(f.mr7))
 		case "PUT " + projectBase + "/merge_requests/7/merge":
 			w.Write([]byte(strings.Replace(mr(7, "merged", "fix/login", "main", head), `"web_url"`, `"merge_commit_sha":"999aaa","web_url"`, 1)))
 		case "POST " + projectBase + "/merge_requests/7/notes":
@@ -211,6 +213,35 @@ func TestMergeIntoAnotherBranch(t *testing.T) {
 	}
 }
 
+func TestUpdate(t *testing.T) {
+	g, f := setup(t)
+	out, err := run(t, g, "gitlab_mr_update", alice, `{`+project+`,"id":7,"description":"what changed"}`)
+	if err != nil || !strings.HasPrefix(out, "updated:\nMR !7 opened") {
+		t.Fatalf("got %q %v", out, err)
+	}
+	if len(f.writes) != 1 || f.writes[0] != "PUT "+projectBase+`/merge_requests/7 {"description":"what changed"}` {
+		t.Errorf("writes = %v", f.writes)
+	}
+	if _, err := run(t, g, "gitlab_mr_update", alice, `{`+project+`,"id":7,"title":"Fix the login","description":""}`); err != nil ||
+		f.writes[1] != "PUT "+projectBase+`/merge_requests/7 {"description":"","title":"Fix the login"}` {
+		t.Errorf("title and an emptied description: %v %v", err, f.writes)
+	}
+
+	f.writes = nil
+	for name, args := range map[string]string{"nothing to change": `"id":7`, "no id": `"title":"x"`, "blank title": `"id":7,"title":" "`} {
+		if _, err := run(t, g, "gitlab_mr_update", alice, `{`+project+`,`+args+`}`); err == nil {
+			t.Errorf("%s: updated", name)
+		}
+	}
+	f.mr7 = mr(7, "merged", "fix/login", "main", head)
+	if _, err := run(t, g, "gitlab_mr_update", alice, `{`+project+`,"id":7,"title":"x"}`); err == nil || !strings.Contains(err.Error(), "is merged") {
+		t.Errorf("merged: %v", err)
+	}
+	if len(f.writes) != 0 {
+		t.Errorf("a refused update was sent: %v", f.writes)
+	}
+}
+
 func TestMergeRefusals(t *testing.T) {
 	cases := []struct {
 		name, mr7, args, want string
@@ -269,7 +300,7 @@ func TestWrongTokenIsUnauthorized(t *testing.T) {
 
 func TestDestructiveFlags(t *testing.T) {
 	g, _ := setup(t)
-	want := map[string]bool{"gitlab_mr_create": true, "gitlab_mr_get": false, "gitlab_mr_diff": false, "gitlab_mr_merge": true, "gitlab_mr_comment": true}
+	want := map[string]bool{"gitlab_mr_create": true, "gitlab_mr_get": false, "gitlab_mr_diff": false, "gitlab_mr_merge": true, "gitlab_mr_comment": true, "gitlab_mr_update": true}
 	for _, tl := range g.Tools() {
 		if d, ok := want[tl.Name]; !ok || d != tl.Destructive {
 			t.Errorf("%s: known=%v destructive=%v", tl.Name, ok, tl.Destructive)
