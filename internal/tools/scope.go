@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -366,7 +367,7 @@ func (s Scope) limitedBy(server string, schema map[string]any) []string {
 // decoded call encoded again, so the upstream gets exactly what was checked.
 //
 // Every row path the call sends must hold an allowed value, whatever the
-// tool's schema says. A tool whose schema has a row path must also be sent at
+// tool's schema says; allows says what counts as one. A tool whose schema has a row path must also be sent at
 // least one; a tool whose schema has none is not limited beyond that. A key
 // that differs from a row path segment only in case is refused, since some
 // upstreams match keys without regard to case.
@@ -399,7 +400,7 @@ func (s Scope) CheckServer(server string, schema map[string]any, args json.RawMe
 		}
 		present = true
 		allowed := rows[path]
-		if text, ok := scalarText(v); !ok || !slices.Contains(allowed, text) {
+		if text, ok := scalarText(v); !ok || !allows(allowed, text) {
 			return nil, Refuse("%s %s %s is outside this token's scope; it allows %s", server, path, compact(v), strings.Join(allowed, ", "))
 		}
 	}
@@ -410,6 +411,27 @@ func (s Scope) CheckServer(server string, schema map[string]any, args json.RawMe
 		return args, nil
 	}
 	return json.Marshal(a)
+}
+
+// allows reports whether a value a call sends is one a row lists. A listed
+// value ending in "/" is a folder: it allows itself and every path under it.
+// Such a path may not be absolute, hold a ".." segment or a backslash, since
+// the upstream gets the path as sent and could walk out of the folder with it.
+// Any other listed value has to match as written.
+func allows(allowed []string, text string) bool {
+	if slices.Contains(allowed, text) {
+		return true
+	}
+	if strings.HasPrefix(text, "/") || strings.Contains(text, `\`) || slices.Contains(strings.Split(text, "/"), "..") {
+		return false
+	}
+	clean := path.Clean(text) + "/"
+	for _, a := range allowed {
+		if strings.HasSuffix(a, "/") && strings.HasPrefix(clean, path.Clean(a)+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // lookup walks a decoded call by a dotted path. A missing key or a null counts

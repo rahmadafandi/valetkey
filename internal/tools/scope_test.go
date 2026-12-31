@@ -237,3 +237,34 @@ func TestArgPathsUnionsAndRefs(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestCheckServerFolder(t *testing.T) {
+	s := Scope{"vault": ServerRows{"path": {"fde-coach/", "notes/a.md"}}}
+	schema := map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}}
+	for path, ok := range map[string]bool{
+		"fde-coach/":                 true,
+		"fde-coach":                  true,
+		"fde-coach/x.md":             true,
+		"fde-coach/sub/y.md":         true,
+		"fde-coach/./x.md":           true,
+		"fde-coach/../projects/x.md": false,
+		"fde-coach/sub/../../x.md":   false,
+		"fde-coach/..":               false,
+		"../fde-coach/x.md":          false,
+		"/fde-coach/x.md":            false,
+		`fde-coach\..\x.md`:          false,
+		"fde-coachx/y.md":            false,
+		"projects/x.md":              false,
+		// A value with no trailing slash still has to match as written.
+		"notes/a.md":   true,
+		"notes/a.md/b": false,
+		"notes/./a.md": false,
+		"notes":        false,
+	} {
+		args, _ := json.Marshal(map[string]string{"path": path})
+		_, err := s.CheckServer("vault", schema, args)
+		if (err == nil) != ok || (err != nil && !IsRefusal(err)) {
+			t.Errorf("%q: %v", path, err)
+		}
+	}
+}
