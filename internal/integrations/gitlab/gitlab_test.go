@@ -202,6 +202,15 @@ func TestMerge(t *testing.T) {
 	}
 }
 
+// A project that works through develop merges there, not into its default branch.
+func TestMergeIntoAnotherBranch(t *testing.T) {
+	g, f := setup(t)
+	f.mr7 = mr(7, "opened", "fix/login", "develop", head)
+	if _, err := run(t, g, "gitlab_mr_merge", alice, `{`+project+`,"id":7,"expected_source_commit":"441f3f9abcde"}`); err != nil || len(f.writes) != 1 {
+		t.Errorf("merge into develop: %v %v", err, f.writes)
+	}
+}
+
 func TestMergeRefusals(t *testing.T) {
 	cases := []struct {
 		name, mr7, args, want string
@@ -210,7 +219,6 @@ func TestMergeRefusals(t *testing.T) {
 		{"short hash", "", `"expected_source_commit":"441f3f9"`, "at least 12"},
 		{"missing hash", "", `"strategy":"merge_commit"`, "at least 12"},
 		{"bad strategy", "", `"expected_source_commit":"441f3f9abcde","strategy":"fast_forward"`, "strategy"},
-		{"other destination", mr(7, "opened", "fix/login", "release", head), `"expected_source_commit":"441f3f9abcde"`, "not the default branch"},
 		{"already merged", mr(7, "merged", "fix/login", "main", head), `"expected_source_commit":"441f3f9abcde"`, "is merged"},
 	}
 	for _, tc := range cases {

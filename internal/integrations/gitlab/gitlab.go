@@ -370,13 +370,6 @@ func (g *GitLab) mergeMR(ctx context.Context, c tools.Creds, project string, id 
 	if m.State != "opened" {
 		return "", fmt.Errorf("refused: MR !%d is %s", id, m.State)
 	}
-	main, err := g.defaultBranch(ctx, c, pp)
-	if err != nil {
-		return "", err
-	}
-	if m.TargetBranch != main {
-		return "", fmt.Errorf("refused: MR !%d targets %q, not the default branch %q", id, m.TargetBranch, main)
-	}
 	if !sameCommit(expected, m.SHA) {
 		return "", fmt.Errorf("refused: MR !%d head is now %s, not the reviewed %s; review again", id, m.SHA, expected)
 	}
@@ -474,8 +467,9 @@ func (g *GitLab) Tools() []tools.Tool {
 		},
 		{
 			Name: "gitlab_mr_merge",
-			Description: "Merge a merge request into the default branch. MUTATING and irreversible: get the human's explicit go-ahead first. " +
-				"Refused unless the MR is open, targets the default branch, and its head is still expected_source_commit (the commit that was reviewed).",
+			Description: "Merge a merge request into its target branch. MUTATING and irreversible: get the human's explicit go-ahead first. " +
+				"Refused unless the MR is open and its head is still expected_source_commit (the commit that was reviewed). " +
+				"gitlab_mr_get shows the target branch; say which one it is when you ask for the go-ahead.",
 			Schema: tools.Object(map[string]any{
 				"project": project, "id": id,
 				"expected_source_commit": tools.Str("source commit hash that was reviewed (from gitlab_mr_get)"),
